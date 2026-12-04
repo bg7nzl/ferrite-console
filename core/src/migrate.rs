@@ -674,7 +674,7 @@ mod tests {
             block(msgs.append(&f, &mut r)).unwrap();
         }
         for i in 0..50u32 {
-            let e = Event { src: Src::Dtmf, ago_s: 0, freq: 14_652_000, slot: 0, unread: true, id: i, x: 0, y: 0, pos: None, part: 0, name: Buf::new(), text: Buf::from(format!("event {i}").as_bytes()) };
+            let e = Event { src: Src::Dtmf, ago_s: 0, freq: 14_652_000, slot: 0, unread: true, id: i, x: 0, y: 0, pos: None, name: Buf::new(), text: Buf::from(format!("event {i}").as_bytes()) };
             let mut r = logs::event_rec(&logs::event_job(&e), 1_800_000_000 + i, true);
             block(events.append(&f, &mut r)).unwrap();
         }
