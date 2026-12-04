@@ -1018,6 +1018,7 @@ dependencies = [
  "ferrite-ui",
  "uaprs",
  "ufmt",
+ "uft8",
 ]
 
 [[package]]
@@ -1071,6 +1072,7 @@ dependencies = [
  "uafsk",
  "udsc",
  "udsp",
+ "uft8",
  "upocsag",
  "usstv",
 ]
@@ -4730,6 +4732,13 @@ name = "ufmt-write"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e87a2ed6b42ec5e28cc3b94c09982969e9227600b2e3dcbc1db927a84c06bd69"
+
+[[package]]
+name = "uft8"
+version = "0.1.0"
+dependencies = [
+ "udsp",
+]
 
 [[package]]
 name = "ufx25"

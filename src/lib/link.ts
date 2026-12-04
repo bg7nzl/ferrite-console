@@ -16,6 +16,7 @@ import {
   msgSendPayload,
   parseHeard,
   parseHello,
+  joinLog,
   parseLogPage,
   parseMsgs,
   parseInfo,
@@ -1133,7 +1134,7 @@ export class Link {
           if (p.records.length) before = p.records[p.records.length - 1].seq;
         }
         progress?.(records.length);
-        if (whole) return { next, held, records };
+        if (whole) return { next, held, records: joinLog(records) };
       }
       throw new StreamGap([]);
     });
