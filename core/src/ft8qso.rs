@@ -3,8 +3,62 @@
 //! The radio keeps the log in flash. Console reads every record, edits that copy, then writes it back as a whole:
 //! one empty record clears the log, and each record after it is appended, oldest first.
 
-use ferrite_core::ft8qso::{self, Ft8Qso, StrBuf, CALL_CAP, LINK_LEN, NO_RST};
+use ferrite_core::ft8qso::{self, Ft8Cfg, Ft8Qso, StrBuf, CALL_CAP, CFG_LINK_LEN, LINK_LEN, NO_RST, TX_DELTA_MAX_HZ, TX_DELTA_MIN_HZ};
 use serde::{Deserialize, Serialize};
+
+/// FT8 internal settings as the page edits them (Hold-OK menu on the radio).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cfg {
+    /// 4- or 6-character Maidenhead locator, or empty for Auto (GPS / fixed position).
+    pub grid: String,
+    /// Base TX audio offset in Hz (100..=2600).
+    pub tx_hz: u16,
+    /// false = Off (follow reply Hz), true = On (hold TX offset).
+    pub hold_tx: bool,
+    /// 0 = Low, 1 = Mid, 2 = High.
+    pub power: u8,
+}
+
+impl Cfg {
+    fn to_radio(&self) -> Result<Ft8Cfg, String> {
+        let g = self.grid.trim().to_ascii_uppercase();
+        let grid = if g.is_empty() {
+            StrBuf::EMPTY
+        } else if ft8qso::parse_grid4(g.as_bytes()).is_some() {
+            StrBuf::from_bytes(g.as_bytes())
+        } else {
+            return Err("grid: 4 or 6 char locator (like OL63 or OL63AB), or blank for Auto".into());
+        };
+        if !(TX_DELTA_MIN_HZ..=TX_DELTA_MAX_HZ).contains(&self.tx_hz) {
+            return Err(format!("TX offset: {TX_DELTA_MIN_HZ} to {TX_DELTA_MAX_HZ} Hz"));
+        }
+        if self.power > 2 {
+            return Err("power: Low, Mid or High".into());
+        }
+        Ok(Ft8Cfg { grid, tx_hz: self.tx_hz, hold_tx: self.hold_tx, power: self.power })
+    }
+}
+
+fn cfg_from_radio(c: &Ft8Cfg) -> Cfg {
+    Cfg { grid: c.grid.as_str().into(), tx_hz: c.tx_hz, hold_tx: c.hold_tx, power: c.power }
+}
+
+/// The `what::FT8_CFG` link record, or why the radio would refuse it.
+pub fn cfg_record(c: &Cfg) -> Result<Vec<u8>, String> {
+    let _ = CFG_LINK_LEN;
+    Ok(ft8qso::encode_cfg_link(&c.to_radio()?).to_vec())
+}
+
+/// A `what::FT8_CFG` link record back, or None when it is not valid.
+pub fn cfg_from_record(b: &[u8]) -> Option<Cfg> {
+    ft8qso::decode_cfg_link(b).ok().as_ref().map(cfg_from_radio)
+}
+
+/// Why `c` cannot be written, or None.
+pub fn cfg_check(c: &Cfg) -> Option<String> {
+    c.to_radio().err()
+}
 
 /// One QSO as the page edits it. RST is absent when the log stored [`NO_RST`]. Grids are empty or 4 characters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,5 +302,22 @@ mod tests {
         assert!(text.contains("<BAND:3>20m"));
         assert!(text.contains("<QSO_COMPLETE:1>Y"));
         assert!(text.contains("<EOR>"));
+    }
+
+    #[test]
+    fn cfg_round_trip_and_checks() {
+        let c = Cfg { grid: " ol63ab ".into(), tx_hz: 1800, hold_tx: true, power: 2 };
+        let b = cfg_record(&c).unwrap();
+        assert_eq!(b.len(), CFG_LINK_LEN);
+        let back = cfg_from_record(&b).unwrap();
+        assert_eq!(back, Cfg { grid: "OL63AB".into(), tx_hz: 1800, hold_tx: true, power: 2 });
+
+        let auto = Cfg { grid: "".into(), tx_hz: 1500, hold_tx: false, power: 0 };
+        assert_eq!(cfg_from_record(&cfg_record(&auto).unwrap()).unwrap(), auto);
+
+        assert!(cfg_check(&Cfg { grid: "RR73".into(), ..auto.clone() }).is_some());
+        assert!(cfg_check(&Cfg { grid: "ZZ99".into(), ..auto.clone() }).is_some());
+        assert!(cfg_check(&Cfg { tx_hz: 50, ..auto.clone() }).is_some());
+        assert!(cfg_check(&Cfg { power: 3, ..auto }).is_some());
     }
 }

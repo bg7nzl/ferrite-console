@@ -30,7 +30,7 @@
     <div class="grp">
       <button class="btn" disabled={!connected || !!ft8log.busy} onclick={() => ft8log.read()}>Read</button>
       <button class="btn" disabled={!connected || !!ft8log.busy || !ft8log.pending} onclick={() => ft8log.write()} title="Clears the radio's FT8 log and writes this list">Write</button>
-      <button class="btn" disabled={!!ft8log.busy} onclick={() => ft8log.add()}>Add</button>
+      <button class="btn" disabled={!!ft8log.busy} onclick={() => { ft8log.add(); picked = 0; }}>Add</button>
       <button class="btn" disabled={!ft8log.rows.length} onclick={() => ft8log.exportAdi()}>Export ADI</button>
     </div>
     <span class="dim">{ft8log.busy || ft8log.notice}{ft8log.pending ? " · unwritten" : ""}</span>

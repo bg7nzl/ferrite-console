@@ -2,11 +2,20 @@
 // an empty record clears it and each remaining record is appended, oldest first. ADIF is of this copy.
 import { ft8Adif, ft8Check, ft8FromRecord, ft8Record, P, type Ft8Qso } from "./core";
 import { download } from "./channels.svelte";
+import { RadioError } from "./link";
 import { radio } from "./radio.svelte";
 
 export type { Ft8Qso };
 
 const ADD = 0xffff;
+const BAD_ARG = 3;
+
+function linkError(e: unknown): string {
+  if (e instanceof RadioError && e.status === BAD_ARG) {
+    return "This radio's firmware does not support FT8 QSO records over the link yet (bad argument). Update to the latest ft8-dev firmware.";
+  }
+  return (e as Error).message;
+}
 
 class Ft8Log {
   /** Newest first, as the radio lists them. */
@@ -38,7 +47,7 @@ class Ft8Log {
       this.base = rows.map((q) => ({ ...q }));
       this.notice = `${rows.length} record${rows.length === 1 ? "" : "s"}.`;
     } catch (e) {
-      this.error = (e as Error).message;
+      this.error = linkError(e);
     } finally {
       this.busy = "";
     }
@@ -64,7 +73,7 @@ class Ft8Log {
       this.base = this.rows.map((q) => ({ ...q }));
       this.notice = `Wrote ${this.rows.length} record${this.rows.length === 1 ? "" : "s"}.`;
     } catch (e) {
-      this.error = (e as Error).message;
+      this.error = linkError(e);
     } finally {
       this.busy = "";
     }
