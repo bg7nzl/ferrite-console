@@ -79,7 +79,7 @@ impl MemStore {
 
     /// An event logged now (a DTMF sequence heard, `text`): what the event log subscription sends (LINK-57).
     pub fn log(&self, text: &str) {
-        let e = Event { src: Src::Dtmf, ago_s: 0, freq: 14_652_000, slot: 0, unread: true, id: 0, x: 0, y: 0, pos: None, name: Buf::new(), text: Buf::from(text.as_bytes()) };
+        let e = Event { src: Src::Dtmf, ago_s: 0, freq: 14_652_000, slot: 0, unread: true, id: 0, x: 0, y: 0, pos: None, part: 0, name: Buf::new(), text: Buf::from(text.as_bytes()) };
         self.events.borrow_mut().insert(0, e);
         self.logged.set(self.logged.get() + 1);
         self.bump();
