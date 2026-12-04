@@ -40,11 +40,13 @@
   import Pager from "./lib/pages/Pager.svelte";
   import PagerNames from "./lib/pages/PagerNames.svelte";
   import Ft8Log from "./lib/pages/Ft8Log.svelte";
+  import Ft8Settings from "./lib/pages/Ft8Settings.svelte";
   import { satellites } from "./lib/satellites.svelte";
   import { lists } from "./lib/lists.svelte";
   import { loadCore, P } from "./lib/core";
   import { radio } from "./lib/radio.svelte";
   import { ft8log } from "./lib/ft8log.svelte";
+  import { ft8cfg } from "./lib/ft8cfg.svelte";
   import { aprs } from "./lib/aprs.svelte";
   import { aprsSettings } from "./lib/aprsSettings.svelte";
   import { contacts } from "./lib/contacts.svelte";
@@ -86,11 +88,18 @@
       tabs: [
         { id: "decoders-pager", name: "Pager" },
         { id: "decoders-pager-names", name: "Pager names" },
-        { id: "decoders-ft8", name: "FT8" },
       ],
     },
     { id: "satellites", name: "Satellites" },
     { id: "sstv", name: "SSTV" },
+    {
+      id: "ft8",
+      name: "FT8",
+      tabs: [
+        { id: "ft8-records", name: "Records" },
+        { id: "ft8-settings", name: "Settings" },
+      ],
+    },
     {
       id: "firmware",
       name: "Firmware",
@@ -160,7 +169,7 @@
   (window as unknown as { ferrite: unknown }).ferrite = { radio, channels, library, settings, firmware, install, aprs, aprsSettings, activity, contacts, lists, migrate, satellites, debugLines, devOpts };
   /** The sidebar's "N unwritten": the edits each section holds that aren't on the radio yet. */
   const unwritten = (id: string) =>
-    id === "channels" ? channels.pending : id === "settings" ? settings.dirty.size + lists.dtmf.pending : id === "aprs" ? lists.quick.pending + lists.waypoints.pending : id === "decoders" ? lists.pager.pending + (ft8log.pending ? 1 : 0) : 0;
+    id === "channels" ? channels.pending : id === "settings" ? settings.dirty.size + lists.dtmf.pending : id === "aprs" ? lists.quick.pending + lists.waypoints.pending : id === "decoders" ? lists.pager.pending : id === "ft8" ? (ft8log.pending ? 1 : 0) + (ft8cfg.pending ? 1 : 0) : 0;
   if (DEV_TOOLS && params.has("demo")) {
     void radio.connect("demo").then(async () => {
       for (const k of (params.get("press") ?? "").split(",").filter(Boolean)) {
@@ -286,8 +295,10 @@
         <Pager />
       {:else if page === "decoders-pager-names"}
         <PagerNames />
-      {:else if page === "decoders-ft8"}
+      {:else if page === "ft8-records"}
         <Ft8Log />
+      {:else if page === "ft8-settings"}
+        <Ft8Settings />
       {/if}
     </main>
   </div>

@@ -117,7 +117,7 @@ pub fn protocol() -> String {
         "what": { "SETTINGS": what::SETTINGS, "CHANNEL": what::CHANNEL, "ZONE": what::ZONE, "PRESET": what::PRESET, "APRS": what::APRS, "POSITION": what::POSITION,
                   "QUICK": what::QUICK, "WAYPOINT": what::WAYPOINT, "DTMF": what::DTMF, "PRESET_SKIPS": what::PRESET_SKIPS,
                   "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN, "PAGER_NAME": what::PAGER_NAME,
-                  "FT8_QSO": what::FT8_QSO },
+                  "FT8_QSO": what::FT8_QSO, "FT8_CFG": what::FT8_CFG },
         "limits": { "channels": channels::MAX_CHANNELS, "zones": ferrite_console_core::radioside::MAX_ZONES, "zoneCap": channels::ZONE_CAP,
                     "contacts": lists::CONTACT_MAX, "waypoints": lists::WAYPOINT_MAX, "sats": sats::MAX },
         "protocol": ferrite_console_core::link::PROTOCOL,
@@ -1417,6 +1417,26 @@ pub fn ft8_check(qso: &str) -> Result<String, JsError> {
 pub fn ft8_adif(qsos: &str) -> Result<String, JsError> {
     let q: Vec<ferrite_console_core::ft8qso::Qso> = from_json(qsos, "qsos")?;
     Ok(ferrite_console_core::ft8qso::adif(&q))
+}
+
+/// FT8 internal settings as a `what::FT8_CFG` link record, or the reason it is invalid.
+#[wasm_bindgen]
+pub fn ft8_cfg_record(cfg: &str) -> Result<Vec<u8>, JsError> {
+    let c: ferrite_console_core::ft8qso::Cfg = from_json(cfg, "cfg")?;
+    ferrite_console_core::ft8qso::cfg_record(&c).map_err(|e| JsError::new(&e))
+}
+
+/// A `what::FT8_CFG` link record as `{grid, txHz, holdTx, power}` (JSON), or null.
+#[wasm_bindgen]
+pub fn ft8_cfg_from_record(rec: &[u8]) -> String {
+    json(&ferrite_console_core::ft8qso::cfg_from_record(rec))
+}
+
+/// Why these FT8 settings cannot be written, or "".
+#[wasm_bindgen]
+pub fn ft8_cfg_check(cfg: &str) -> Result<String, JsError> {
+    let c: ferrite_console_core::ft8qso::Cfg = from_json(cfg, "cfg")?;
+    Ok(ferrite_console_core::ft8qso::cfg_check(&c).unwrap_or_default())
 }
 
 /// Live View from the radio's UI events (LINK-47, LINK-48).
