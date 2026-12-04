@@ -58,6 +58,7 @@ pub mod install;
 pub mod keys;
 pub mod library;
 pub mod lists;
+pub mod ft8qso;
 pub mod liveview;
 pub mod log;
 pub mod merge;
