@@ -39,10 +39,12 @@
   import Pictures from "./lib/pages/Pictures.svelte";
   import Pager from "./lib/pages/Pager.svelte";
   import PagerNames from "./lib/pages/PagerNames.svelte";
+  import Ft8Log from "./lib/pages/Ft8Log.svelte";
   import { satellites } from "./lib/satellites.svelte";
   import { lists } from "./lib/lists.svelte";
   import { loadCore, P } from "./lib/core";
   import { radio } from "./lib/radio.svelte";
+  import { ft8log } from "./lib/ft8log.svelte";
   import { aprs } from "./lib/aprs.svelte";
   import { aprsSettings } from "./lib/aprsSettings.svelte";
   import { contacts } from "./lib/contacts.svelte";
@@ -84,6 +86,7 @@
       tabs: [
         { id: "decoders-pager", name: "Pager" },
         { id: "decoders-pager-names", name: "Pager names" },
+        { id: "decoders-ft8", name: "FT8" },
       ],
     },
     { id: "satellites", name: "Satellites" },
@@ -157,7 +160,7 @@
   (window as unknown as { ferrite: unknown }).ferrite = { radio, channels, library, settings, firmware, install, aprs, aprsSettings, activity, contacts, lists, migrate, satellites, debugLines, devOpts };
   /** The sidebar's "N unwritten": the edits each section holds that aren't on the radio yet. */
   const unwritten = (id: string) =>
-    id === "channels" ? channels.pending : id === "settings" ? settings.dirty.size + lists.dtmf.pending : id === "aprs" ? lists.quick.pending + lists.waypoints.pending : id === "decoders" ? lists.pager.pending : 0;
+    id === "channels" ? channels.pending : id === "settings" ? settings.dirty.size + lists.dtmf.pending : id === "aprs" ? lists.quick.pending + lists.waypoints.pending : id === "decoders" ? lists.pager.pending + (ft8log.pending ? 1 : 0) : 0;
   if (DEV_TOOLS && params.has("demo")) {
     void radio.connect("demo").then(async () => {
       for (const k of (params.get("press") ?? "").split(",").filter(Boolean)) {
@@ -283,6 +286,8 @@
         <Pager />
       {:else if page === "decoders-pager-names"}
         <PagerNames />
+      {:else if page === "decoders-ft8"}
+        <Ft8Log />
       {/if}
     </main>
   </div>

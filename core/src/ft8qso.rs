@@ -1,0 +1,252 @@
+//! FT8 QSO records over the link (`what::FT8_QSO`) and an ADIF export of that list.
+//!
+//! The radio keeps the log in flash. Console reads every record, edits that copy, then writes it back as a whole:
+//! one empty record clears the log, and each record after it is appended, oldest first.
+
+use ferrite_core::ft8qso::{self, Ft8Qso, StrBuf, CALL_CAP, LINK_LEN, NO_RST};
+use serde::{Deserialize, Serialize};
+
+/// One QSO as the page edits it. RST is absent when the log stored [`NO_RST`]. Grids are empty or 4 characters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Qso {
+    pub start: u32,
+    pub end: u32,
+    pub my_call: String,
+    pub peer_call: String,
+    pub stage: u8,
+    pub doubtful: bool,
+    pub rst_sent: Option<i8>,
+    pub rst_rcvd: Option<i8>,
+    pub my_grid: String,
+    pub peer_grid: String,
+    /// 10 Hz units, as the radio stores a frequency.
+    pub freq: u32,
+    pub tx_hz: u16,
+    pub rx_hz: u16,
+}
+
+impl Qso {
+    fn to_radio(&self) -> Result<Ft8Qso, String> {
+        let call = |s: &str, which: &str| -> Result<StrBuf<CALL_CAP>, String> {
+            let u = s.trim().to_ascii_uppercase();
+            if u.is_empty() || u.len() > CALL_CAP || !u.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'/') {
+                return Err(format!("{which}: 1-{CALL_CAP} of A-Z, 0-9 and /"));
+            }
+            Ok(StrBuf::from_bytes(u.as_bytes()))
+        };
+        let grid = |s: &str, which: &str| -> Result<[u8; 4], String> {
+            let u = s.trim().to_ascii_uppercase();
+            if u.is_empty() {
+                return Ok([0; 4]);
+            }
+            let b = u.as_bytes();
+            if b.len() != 4
+                || !(b'A'..=b'R').contains(&b[0])
+                || !(b'A'..=b'R').contains(&b[1])
+                || !b[2].is_ascii_digit()
+                || !b[3].is_ascii_digit()
+            {
+                return Err(format!("{which}: empty or 4 characters (AA00)"));
+            }
+            Ok([b[0], b[1], b[2], b[3]])
+        };
+        let rst = |v: Option<i8>, which: &str| -> Result<i8, String> {
+            match v {
+                None => Ok(NO_RST),
+                Some(n) if (-30..=30).contains(&n) => Ok(n),
+                Some(_) => Err(format!("{which}: -30 to 30, or empty")),
+            }
+        };
+        let hz = |v: u16, which: &str| -> Result<u16, String> {
+            if v == 0 || (100..=2600).contains(&v) {
+                Ok(v)
+            } else {
+                Err(format!("{which}: 0, or 100 to 2600 Hz"))
+            }
+        };
+        if !(1..=6).contains(&self.stage) {
+            return Err("stage: 1 to 6".into());
+        }
+        if self.start == 0 || (self.end != 0 && self.end < self.start) {
+            return Err("start time is required, and the end is not before it".into());
+        }
+        Ok(Ft8Qso {
+            start_time: self.start,
+            end_time: self.end,
+            my_call: call(&self.my_call, "my call")?,
+            peer_call: call(&self.peer_call, "their call")?,
+            stage: self.stage,
+            doubtful: self.doubtful,
+            rst_sent: rst(self.rst_sent, "RST sent")?,
+            rst_rcvd: rst(self.rst_rcvd, "RST rcvd")?,
+            my_grid: grid(&self.my_grid, "my grid")?,
+            peer_grid: grid(&self.peer_grid, "their grid")?,
+            freq: self.freq,
+            tx_hz: hz(self.tx_hz, "TX Hz")?,
+            rx_hz: hz(self.rx_hz, "RX Hz")?,
+        })
+    }
+}
+
+fn from_radio(q: &Ft8Qso) -> Qso {
+    let grid = |g: &[u8; 4]| if *g == [0; 4] { String::new() } else { String::from_utf8_lossy(g).into_owned() };
+    let rst = |n: i8| (n != NO_RST).then_some(n);
+    Qso {
+        start: q.start_time,
+        end: q.end_time,
+        my_call: q.my_call.as_str().into(),
+        peer_call: q.peer_call.as_str().into(),
+        stage: q.stage,
+        doubtful: q.doubtful,
+        rst_sent: rst(q.rst_sent),
+        rst_rcvd: rst(q.rst_rcvd),
+        my_grid: grid(&q.my_grid),
+        peer_grid: grid(&q.peer_grid),
+        freq: q.freq,
+        tx_hz: q.tx_hz,
+        rx_hz: q.rx_hz,
+    }
+}
+
+/// The link record, or why the radio would refuse it.
+pub fn record(q: &Qso) -> Result<Vec<u8>, String> {
+    Ok(ft8qso::encode_link(&q.to_radio()?).to_vec())
+}
+
+/// A link record back. None when it is not one.
+pub fn from_record(b: &[u8]) -> Option<Qso> {
+    ft8qso::decode_link(b).as_ref().map(from_radio)
+}
+
+/// Why `q` cannot be written, or None.
+pub fn check(q: &Qso) -> Option<String> {
+    q.to_radio().err()
+}
+
+/// ADIF 3 of these QSOs, newest last as a log is usually filed (the argument is newest first, as the radio lists them).
+pub fn adif(newest_first: &[Qso]) -> String {
+    let mut out = String::from("ADIF export from Ferrite Console\n<ADIF_VER:5>3.1.4\n<PROGRAMID:7>Ferrite\n<EOH>\n\n");
+    for q in newest_first.iter().rev() {
+        tag(&mut out, "CALL", &q.peer_call);
+        tag(&mut out, "STATION_CALLSIGN", &q.my_call);
+        tag(&mut out, "MODE", "FT8");
+        let (date, on) = civil(q.start);
+        tag(&mut out, "QSO_DATE", &date);
+        tag(&mut out, "TIME_ON", &on);
+        if q.end != 0 {
+            tag(&mut out, "TIME_OFF", &civil(q.end).1);
+        }
+        tag(&mut out, "FREQ", &format!("{:.5}", q.freq as f64 / 100_000.0));
+        tag(&mut out, "BAND", band(q.freq));
+        if let Some(n) = q.rst_sent {
+            tag(&mut out, "RST_SENT", &format!("{n:+03}"));
+        }
+        if let Some(n) = q.rst_rcvd {
+            tag(&mut out, "RST_RCVD", &format!("{n:+03}"));
+        }
+        tag(&mut out, "GRIDSQUARE", &q.peer_grid);
+        tag(&mut out, "MY_GRIDSQUARE", &q.my_grid);
+        tag(&mut out, "QSO_COMPLETE", if q.doubtful { "N" } else { "Y" });
+        out.push_str("<EOR>\n");
+    }
+    let _ = LINK_LEN;
+    out
+}
+
+fn tag(out: &mut String, name: &str, val: &str) {
+    if val.is_empty() {
+        return;
+    }
+    out.push('<');
+    out.push_str(name);
+    out.push(':');
+    out.push_str(&val.len().to_string());
+    out.push('>');
+    out.push_str(val);
+    out.push(' ');
+}
+
+fn band(freq: u32) -> &'static str {
+    let mhz = freq / 100_000;
+    match mhz {
+        1 => "160m",
+        3..=4 => "80m",
+        5 => "60m",
+        7 => "40m",
+        10 => "30m",
+        14 => "20m",
+        18 => "17m",
+        21 => "15m",
+        24 => "12m",
+        28..=29 => "10m",
+        50..=54 => "6m",
+        144..=148 => "2m",
+        420..=450 => "70cm",
+        _ => "",
+    }
+}
+
+/// UTC `YYYYMMDD` and `HHMMSS` of a Unix time.
+fn civil(unix: u32) -> (String, String) {
+    let days = unix / 86_400;
+    let sod = unix % 86_400;
+    let (h, m, s) = (sod / 3600, (sod % 3600) / 60, sod % 60);
+    // Howard Hinnant's civil_from_days, shifted to Unix epoch.
+    let z = days as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mth = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if mth <= 2 { y + 1 } else { y };
+    (format!("{y:04}{mth:02}{d:02}"), format!("{h:02}{m:02}{s:02}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one() -> Qso {
+        Qso {
+            start: 1_700_000_000,
+            end: 1_700_000_045,
+            my_call: "bg7nzl".into(),
+            peer_call: "K1ABC".into(),
+            stage: 5,
+            doubtful: false,
+            rst_sent: Some(-8),
+            rst_rcvd: Some(-12),
+            my_grid: "ol63".into(),
+            peer_grid: "FN42".into(),
+            freq: 1_400_000 + 7_400,
+            tx_hz: 1500,
+            rx_hz: 1420,
+        }
+    }
+
+    #[test]
+    fn record_round_trip_uppercases() {
+        let b = record(&one()).unwrap();
+        let q = from_record(&b).unwrap();
+        assert_eq!((q.my_call.as_str(), q.peer_call.as_str(), q.my_grid.as_str()), ("BG7NZL", "K1ABC", "OL63"));
+        assert_eq!((q.rst_sent, q.rst_rcvd, q.stage, q.doubtful), (Some(-8), Some(-12), 5, false));
+        assert!(check(&Qso { stage: 0, ..one() }).is_some());
+    }
+
+    #[test]
+    fn adif_files_the_oldest_first() {
+        let text = adif(&[one()]);
+        assert!(text.contains("<CALL:5>K1ABC"));
+        assert!(text.contains("<MODE:3>FT8"));
+        assert!(text.contains("<QSO_DATE:8>20231114"));
+        assert!(text.contains("<TIME_ON:6>221320"));
+        assert!(text.contains("<RST_SENT:3>-08"));
+        assert!(text.contains("<BAND:3>20m"));
+        assert!(text.contains("<QSO_COMPLETE:1>Y"));
+        assert!(text.contains("<EOR>"));
+    }
+}
