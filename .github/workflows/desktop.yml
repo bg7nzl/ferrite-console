@@ -1,7 +1,6 @@
 # Windows and macOS desktop builds. Ferrite is the sibling checkout Console compiles against
-# (Cargo path deps and fonts). The v0.9.10 release pair: this Console with FerriteFW/ferrite
-# tag v0.9.10 (b5fd2a7). Later ferrite main adds Event.part; the ft8 branch is based on that
-# and does not match this Console.
+# (Cargo path deps, fonts, and the settings record). ref ft8 is bg7nzl/ferrite: ferrite main
+# 73bd383c plus FT8, so this Console's settings length matches that firmware.
 # Unsigned: no updater key and no Apple Developer ID. The bundles do not include a firmware image.
 name: desktop
 
@@ -44,8 +43,8 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          repository: FerriteFW/ferrite
-          ref: v0.9.10
+          repository: bg7nzl/ferrite
+          ref: ft8
           path: ferrite
           fetch-depth: 1
 

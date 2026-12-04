@@ -733,7 +733,32 @@ export type LogRecord = {
   name: string;
   text: string;
   detail: string;
+  /** DEC-4.5: 0 a whole record, 128 a long page's first record, 1 to 3 a later part. */
+  part: number;
 };
+/** DEC-4.5: append a long page's later parts onto its first record. Newest first, as the log is read. */
+export function joinLog<T extends LogRecord>(records: T[]): T[] {
+  const tails = new Map<string, T[]>();
+  const key = (r: LogRecord) => `${r.source}\0${r.id}`;
+  const out: T[] = [];
+  for (const r of records) {
+    if (r.part >= 1 && r.part <= 3) {
+      const a = tails.get(key(r)) ?? [];
+      a.push(r);
+      tails.set(key(r), a);
+      continue;
+    }
+    if (r.part === 0x80) {
+      const parts = (tails.get(key(r)) ?? []).sort((a, b) => a.part - b.part);
+      tails.delete(key(r));
+      out.push({ ...r, part: 0, text: r.text + parts.map((p) => p.text).join("") });
+      continue;
+    }
+    out.push(r);
+  }
+  for (const parts of tails.values()) out.push(...parts.sort((a, b) => a.part - b.part));
+  return out;
+}
 export const logReadPayload = (before: number, max = 0): Uint8Array => wasm.log_read_payload(before, max);
 export const parseLogPage = (rest: Uint8Array): { next: number; held: number; records: LogRecord[] } | null => JSON.parse(wasm.parse_log_page(rest));
 export const logCsv = (records: LogRecord[], times: string[]): string => wasm.log_csv(js(records), js(times));

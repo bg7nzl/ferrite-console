@@ -3,7 +3,7 @@
 // then, from a radio that has them (HELLO caps 128), each new event as it is logged (SUBSCRIBE's mask 8, LINK-57)
 // while the Event Log, Decoders › Pager or the Live View's panel is open. Filters and the CSV are the page's and the core's.
 import { atOf } from "./aprs.svelte";
-import { logCsv, P, type AprsEvent, type LogRecord } from "./core";
+import { joinLog, logCsv, P, type AprsEvent, type LogRecord } from "./core";
 import { download, stamp } from "./channels.svelte";
 import { RadioError } from "./link";
 import { radio } from "./radio.svelte";
@@ -60,7 +60,7 @@ class Activity {
       void this.refresh();
       return;
     }
-    this.rows = [{ ...r, at: atOf(r.ago_s, Date.now()) }, ...this.rows];
+    this.rows = joinLog([{ ...r, at: atOf(r.ago_s, Date.now()) }, ...this.rows]);
     this.held++;
     this.live++;
   }
@@ -79,7 +79,7 @@ class Activity {
     try {
       const now = Date.now();
       const p = await link.log((n) => (this.busy = `Reading the event log: ${n}`));
-      this.rows = p.records.map((r) => ({ ...r, at: atOf(r.ago_s, now) }));
+      this.rows = joinLog(p.records.map((r) => ({ ...r, at: atOf(r.ago_s, now) })));
       this.held = p.held;
       this.readAt = now;
       this.live = 0;
