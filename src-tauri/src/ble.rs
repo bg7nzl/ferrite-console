@@ -47,10 +47,6 @@ pub fn is_radio(name: Option<&str>, services: &[Uuid]) -> bool {
     services.contains(&SERVICE) || name == Some(RADIO_NAME)
 }
 
-fn radio_filter() -> ScanFilter {
-    ScanFilter { services: vec![SERVICE] }
-}
-
 /// Splits a write into the pieces the radio takes (LINK-25).
 pub fn chunks(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     bytes.chunks(BLE_CHUNK)
@@ -85,12 +81,10 @@ impl Radios {
             .await
     }
 
-    /// Starts scanning for the BT513's service. An unfiltered scan on macOS still runs, but the
-    /// advertisement delivered to an app without a Developer ID omits the local name and the service
-    /// list, so the picker stays on "Scanning…" with nothing to choose.
+    /// Starts scanning (no filter: some adverts carry the name without FFE0); `devices` reads what it found.
     pub async fn scan_start(&self) -> Result<(), String> {
         let a = self.adapter().await?;
-        a.start_scan(radio_filter()).await.map_err(|e| {
+        a.start_scan(ScanFilter::default()).await.map_err(|e| {
             format!("Couldn't scan for Bluetooth devices (is Bluetooth on, and allowed for Ferrite Console?): {e}")
         })
     }
@@ -106,11 +100,7 @@ impl Radios {
         let mut out = Vec::new();
         for p in a.peripherals().await.map_err(|e| e.to_string())? {
             let Ok(Some(props)) = p.properties().await else { continue };
-            // The scan is already limited to FFE0. macOS may still omit both the name and the service
-            // list from the advertisement; that peripheral is the radio.
-            let advertised = is_radio(props.local_name.as_deref(), &props.services);
-            let unnamed = props.local_name.is_none() && props.services.is_empty();
-            if !advertised && !unnamed {
+            if !is_radio(props.local_name.as_deref(), &props.services) {
                 continue;
             }
             out.push(BleRow {
@@ -135,7 +125,7 @@ impl Radios {
                 }
             }
             if round == 0 {
-                a.start_scan(radio_filter()).await.map_err(|e| e.to_string())?;
+                a.start_scan(ScanFilter::default()).await.map_err(|e| e.to_string())?;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
