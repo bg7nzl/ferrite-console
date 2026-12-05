@@ -50,9 +50,27 @@ pub fn cfg_record(c: &Cfg) -> Result<Vec<u8>, String> {
     Ok(ft8qso::encode_cfg_link(&c.to_radio()?).to_vec())
 }
 
-/// A `what::FT8_CFG` link record back, or None when it is not valid.
+/// A `what::FT8_CFG` link record back, or None when the length is wrong.
+/// Lenient on field values (e.g. a shifted `ft8_grid` from a 0.9.9 -> 0.9.10 upgrade) so the page still opens
+/// and the user can write clean settings back.
 pub fn cfg_from_record(b: &[u8]) -> Option<Cfg> {
-    ft8qso::decode_cfg_link(b).ok().as_ref().map(cfg_from_radio)
+    if b.len() != CFG_LINK_LEN {
+        return None;
+    }
+    if let Ok(c) = ft8qso::decode_cfg_link(b) {
+        return Some(cfg_from_radio(&c));
+    }
+    let gn = b[..6].iter().position(|&c| c == 0).unwrap_or(6);
+    let grid = if gn > 0 && ft8qso::parse_grid4(&b[..gn]).is_some() {
+        String::from_utf8_lossy(&b[..gn]).to_ascii_uppercase()
+    } else {
+        String::new()
+    };
+    let raw_hz = u16::from_le_bytes([b[6], b[7]]);
+    let tx_hz = if (TX_DELTA_MIN_HZ..=TX_DELTA_MAX_HZ).contains(&raw_hz) { raw_hz } else { Ft8Cfg::DEFAULT.tx_hz };
+    let hold_tx = b[8] != 0;
+    let power = if b[9] <= 2 { b[9] } else { Ft8Cfg::DEFAULT.power };
+    Some(Cfg { grid, tx_hz, hold_tx, power })
 }
 
 /// Why `c` cannot be written, or None.
@@ -319,5 +337,11 @@ mod tests {
         assert!(cfg_check(&Cfg { grid: "ZZ99".into(), ..auto.clone() }).is_some());
         assert!(cfg_check(&Cfg { tx_hz: 50, ..auto.clone() }).is_some());
         assert!(cfg_check(&Cfg { power: 3, ..auto }).is_some());
+
+        // Corrupted/shifted grid from a 0.9.9 -> 0.9.10 settings tail shift still parses leniently.
+        let mut shifted = [0u8; CFG_LINK_LEN];
+        shifted[..6].copy_from_slice(b"L63\0\xdc\x05");
+        shifted[6..8].copy_from_slice(&1500u16.to_le_bytes());
+        assert_eq!(cfg_from_record(&shifted).unwrap(), Cfg { grid: "".into(), tx_hz: 1500, hold_tx: false, power: 0 });
     }
 }
