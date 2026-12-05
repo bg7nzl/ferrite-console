@@ -27,8 +27,15 @@
     if (I.connected && I.installStep !== "done") void I.disconnect();
     onclose();
   }
+  /** The skip-backup warning is up: Escape closes it, not the wizard. */
+  let skipAsk = $state(false);
   function keydown(e: KeyboardEvent) {
-    if (e.key === "Escape") close();
+    if (e.key !== "Escape") return;
+    if (skipAsk) {
+      skipAsk = false;
+      return;
+    }
+    close();
   }
   function toUpdate() {
     onclose();
@@ -94,6 +101,12 @@
   {#if I.error && I.errorAt === at}<div class="err" role="alert">{I.error}</div>{/if}
 {/snippet}
 
+{#snippet skipBackup()}
+  {#if !I.skipBackup}
+    <p class="skip"><button class="link danger" disabled={I.running} onclick={() => (skipAsk = true)}>Skip the backup</button></p>
+  {/if}
+{/snippet}
+
 <div class="overlay">
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="inst-title">
     <div class="top">
@@ -106,12 +119,25 @@
       {/each}
     </ol>
 
+    {#if skipAsk}
+      <div class="ask" role="dialog" aria-modal="true" aria-labelledby="skip-title">
+        <div class="ask-box">
+          <h3 id="skip-title">Skip the backup?</h3>
+          <p>Without a saved backup there is no way back to this radio's stock firmware, channels, or menu icons. The install does not erase calibration, but you will have nothing to restore from. A phone update waiting in the radio also can't be seen, and the bootloader may flash it over Ferrite. If you are not sure, keep the backup.</p>
+          <div class="row">
+            <button class="btn quiet" onclick={() => (skipAsk = false)}>Keep the backup</button>
+            <button class="btn danger" onclick={() => { skipAsk = false; I.skipBackupNow(); }}>Skip it anyway</button>
+          </div>
+        </div>
+      </div>
+    {/if}
+
     {#if step === 1}
       <h3>Connect the radio</h3>
       <ul class="notes">
         <li>Ferrite runs on the Radtel RT-950 Pro, and radios built on the same hardware.</li>
         <li>Plug in the programming cable and turn the radio on. It can still run its stock firmware: that's what Install is for.</li>
-        <li>Console first backs up the radio's whole flash. Nothing is written until you have saved that file.</li>
+        <li>Console first backs up the radio's whole flash. Nothing is written until you have saved that file, unless you skip the backup.</li>
         <li data-k="install-charge"><strong>Charge the radio to over 50% first.</strong> Console can't read the battery of a radio on its stock firmware, and an install that stops part way can leave it without working firmware.</li>
       </ul>
       {#if I.releaseError}<p class="warn">{I.releaseError}</p>{/if}
@@ -127,6 +153,7 @@
           <button class="btn" onclick={close}>Cancel</button>
           <button class="btn primary" disabled={!I.connected || I.running || !!I.readerProblem} onclick={() => I.backUp()}>Back up the radio</button>
         </div>
+        {@render skipBackup()}
       {:else if I.backupStep === "running"}
         {@render progress()}
       {:else if I.backupStep === "failed" && I.ferriteOnRadio && I.connected}
@@ -149,6 +176,7 @@
         {:else}
           {@render connect(true, true)}
         {/if}
+        {@render skipBackup()}
       {:else if I.check}
         <dl class="facts" aria-label="Backup">
           <dt>Radio ID</dt>
@@ -201,7 +229,11 @@
       {/if}
     {:else if step === 3}
       <h3>Ready to install</h3>
-      <p class="good" data-k="saved">Backup saved: {I.savedWhere}</p>
+      {#if I.skipBackup}
+        <p class="warn" data-k="skipped">Backup skipped: this radio has no saved copy, so it cannot go back to stock.</p>
+      {:else}
+        <p class="good" data-k="saved">Backup saved: {I.savedWhere}</p>
+      {/if}
       {#if I.ferrite && I.ferriteCheck}
         <p><span data-k="release">Ferrite {I.ferriteCheck.version ?? "(no version)"}</span>{#if I.ferriteSource === "bundled"}<span class="sub">, {I.ferriteFromFeed ? "downloaded from ferritefw.dev" : "included with Console"}, checksum checked</span>{:else}<span class="sub">, from {I.ferrite.name}</span>{/if}</p>
         <!-- A bad signature is also in the image's problems (the install block says it). -->
@@ -249,7 +281,11 @@
         <div class="note" role="group" aria-label="What to do now">
           <p><strong>What to do now</strong></p>
           <ul class="notes">
-            <li>The radio is most likely waiting in its bootloader (a blank screen). That's safe: calibration and your backup are untouched.</li>
+            {#if I.skipBackup}
+              <li>The radio is most likely waiting in its bootloader (a blank screen). That's safe: calibration is not written. There is still no backup of this radio.</li>
+            {:else}
+              <li>The radio is most likely waiting in its bootloader (a blank screen). That's safe: calibration and your backup are untouched.</li>
+            {/if}
             <li>Keep the cable in and press Try again: Console sends Ferrite again.</li>
             <li>If the radio doesn't answer, turn it off, hold the two lower side keys and turn it on, then try again.</li>
           </ul>
@@ -273,7 +309,11 @@
       </div>
       <ul class="notes">
         <li>Finish the first-run setup on the radio.</li>
-        <li>Keep your backup file safe. It's the way back (Firmware › Back to stock).</li>
+        {#if I.skipBackup}
+          <li data-k="no-backup">There is no backup file, so Firmware › Back to stock cannot put this radio back.</li>
+        {:else}
+          <li>Keep your backup file safe. It's the way back (Firmware › Back to stock).</li>
+        {/if}
         <li>The user guide covers every screen and key: <a href="https://manual.ferritefw.dev" target="_blank" rel="noopener">manual.ferritefw.dev ↗</a></li>
       </ul>
       <div class="row">
@@ -410,6 +450,54 @@
   }
   .warn-box {
     border-color: var(--amber);
+  }
+  .btn.danger {
+    border-color: var(--red);
+    color: var(--red);
+  }
+  .skip {
+    margin-top: 22px;
+    text-align: center;
+  }
+  .link.danger {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--red);
+    font: inherit;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  .link.danger:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .ask {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgb(0 0 0 / 55%);
+  }
+  .ask-box {
+    max-width: 460px;
+    padding: 18px 20px;
+    border: 1px solid var(--red);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .ask-box h3 {
+    margin: 0 0 8px;
+    font-size: 15px;
+  }
+  .ask-box p {
+    margin: 0 0 14px;
+    line-height: 1.6;
+  }
+  .ask-box .row {
+    margin-top: 0;
   }
   .save {
     padding: 12px 14px;
