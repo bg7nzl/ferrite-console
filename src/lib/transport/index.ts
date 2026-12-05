@@ -21,12 +21,9 @@ export const provider: TransportProvider = {
   },
   async open(kind: TransportKind): Promise<Transport> {
     if (kind === "demo") return new DemoTransport();
-    // The desktop webview on Windows is WebView2 and exposes Web Bluetooth. Its chooser only lists a
-    // device whose advert carries FFE0 the way the browser expects, and then says no compatible
-    // device was found. The shell's own scan is the picker the desktop app uses.
-    if (isTauri()) return NativeTransport.open(kind);
     if (kind === "cable" && webSerial()) return WebSerialTransport.request();
     if (kind === "bluetooth" && webBluetooth()) return WebBluetoothTransport.request();
+    if (isTauri()) return NativeTransport.open(kind);
     throw new Error(String(this.available()[kind]));
   },
 };
