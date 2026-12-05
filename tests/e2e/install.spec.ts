@@ -230,6 +230,41 @@ test("install: back up, save, install; no SSB file asked for", async ({ page }, 
   expect(rs[1].blocks).toBeLessThan(ferriteBtf.length / 1024 + 9); // no patch bundled (none from the radio)
 });
 
+test("install: skip the backup, then install with no dump", async ({ page }) => {
+  const flash = chip();
+  const flashPath = join(dir(), "flash.bin");
+  writeFileSync(flashPath, flash);
+  setMode({ flash: flashPath });
+  await serveRelease(page);
+  await open(page);
+  await expect(step(page)).toHaveText("Back up");
+
+  const b = wizard(page);
+  await b.getByRole("button", { name: "Skip the backup" }).click();
+  const ask = page.getByRole("dialog", { name: "Skip the backup?" });
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Keep the backup" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(step(page)).toHaveText("Back up");
+  await expect(b.getByRole("button", { name: "Install Ferrite" })).toHaveCount(0);
+
+  await b.getByRole("button", { name: "Skip the backup" }).click();
+  await ask.getByRole("button", { name: "Skip it anyway" }).click();
+  await expect(step(page)).toHaveText("Install");
+  await expect(b.locator('[data-k="skipped"]')).toContainText("no saved copy");
+  await expect(b.getByRole("button", { name: "Save the backup…" })).toHaveCount(0);
+
+  await b.getByRole("button", { name: "Install Ferrite" }).click();
+  await expect(page.getByRole("region", { name: "Installed" })).toContainText("The radio runs Ferrite v", { timeout: 60_000 });
+  await expect(b.locator('[data-k="no-backup"]')).toBeVisible();
+
+  expect(existsSync(join(dir(), "mode.dump.json"))).toBe(false);
+  const rs = results();
+  expect(rs.length).toBe(1);
+  expect(rs[0].reader).toBe(false);
+  expect(rs[0].errors).toEqual([]);
+});
+
 /** An unsigned .ffw for the feed (firmware.spec's: ferrite's tools/ffw.py packs the image and a text part). */
 function feedFfw(btf: Buffer): Buffer {
   const ferrite = fileURLToPath(new URL("../../../ferrite", import.meta.url));

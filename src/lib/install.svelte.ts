@@ -7,7 +7,8 @@
 //      (500 kbaud down, 4 KB frames), checked against the radio's own flashcrc; saved by the owner before anything else.
 //   3. Install: the bundled release (SHA-256 checked) or a file, with the SSB patch bundled when the backup found it
 //      in the radio's own stock firmware (INST-10.1; no file asked for, decision 457: without it Firmware › Add SSB
-//      adds it later, INST-10.2); refused without a saved backup or over a pending phone update.
+//      adds it later, INST-10.2); refused without a saved backup or over a pending phone update, unless the owner
+//      skips the backup after the warning (no radio ID to check, and no way back to stock).
 //   Back to stock: the backup written into Ferrite's own ranges over the link (STOCK_RESTORE, never calibration or
 //   the update area: core/src/install.rs), then the stock .BTF through the bootloader, padded over stock's marker
 //   sector's first page with the marker the backup read put back (BACKUP-12, ferrite decision 338).
@@ -405,6 +406,8 @@ class Install {
   /** The owner saved the backup and said so (or the desktop app saved it and read it back). */
   saved = $state(false);
   savedWhere = $state("");
+  /** The owner read the warning and went on without a backup: no radio ID to check, and no way back to stock. */
+  skipBackup = $state(false);
   /** The browser's download started; the owner still confirms. */
   downloaded = $state(false);
   saveError = $state("");
@@ -489,8 +492,15 @@ class Install {
   get backupReady() {
     return this.backupStep === "done" && !!this.check && this.check.problems.filter((p) => !p.startsWith("a stock phone")).length === 0;
   }
+  /** A saved backup, or the owner skipped one on purpose. */
   get unlocked() {
-    return this.backupReady && this.saved;
+    return this.skipBackup || (this.backupReady && this.saved);
+  }
+
+  /** Skip the backup after the warning: the install goes ahead with nothing to put this radio back. */
+  skipBackupNow() {
+    if (this.running) return;
+    this.skipBackup = true;
   }
 
   /** The bundled release and the reader (public/firmware/manifest.json, made by scripts/bundle-firmware.mjs). */
@@ -1294,6 +1304,12 @@ class Install {
   /** Why Install can't run yet, or "". */
   get installBlock(): string {
     if (!this.unlocked) return "Take the backup and save it first.";
+    if (this.skipBackup) {
+      if (!this.ferrite || !this.ferriteCheck) return "No Ferrite image: pick one under Advanced.";
+      if (this.ferriteCheck.problems.length) return this.ferriteCheck.problems.join(" ");
+      if (!this.connected) return "Connect the radio.";
+      return "";
+    }
     if (!uidKey(this.uid)) return installIdProblem(this.uid, null); // BACKUP-2.1
     if (this.check?.pending_update)
       return "A stock phone or Bluetooth update is waiting in this radio (0xA55A at 0x300000): the bootloader would flash it over Ferrite. Let stock finish or clear that update, then take a new backup.";
@@ -1305,6 +1321,7 @@ class Install {
 
   /** BACKUP-2.1: the backup as if never taken (another radio, or the cable let go): the next install needs its own. */
   private forgetBackup() {
+    this.skipBackup = false;
     this.backupStep = "idle";
     this.saved = false;
     this.savedWhere = "";
@@ -1355,19 +1372,21 @@ class Install {
     try {
       // BACKUP-2.1 (decision 263's check, as Back to stock makes it): Ferrite goes only into the radio the backup is
       // from, by its MCU ID, read again now (radios swapped on the cable since the backup: the second one would get
-      // Ferrite with no backup).
-      this.message = "Checking that this is the radio you backed up…";
-      const here = await this.radioUid();
-      const why = installIdProblem(this.uid, here);
-      debugLog(`install: backup's radio ${this.uid || "unknown"}, this radio ${here ?? "didn't say"}`);
-      if (why) {
-        if (otherRadio(this.uid, here)) {
-          this.forgetBackup();
-          this.installStep = "idle";
-          this.fail("backup", new Error(why));
-          return;
+      // Ferrite with no backup). A skipped backup has no ID to compare, and the reader was never loaded.
+      if (!this.skipBackup) {
+        this.message = "Checking that this is the radio you backed up…";
+        const here = await this.radioUid();
+        const why = installIdProblem(this.uid, here);
+        debugLog(`install: backup's radio ${this.uid || "unknown"}, this radio ${here ?? "didn't say"}`);
+        if (why) {
+          if (otherRadio(this.uid, here)) {
+            this.forgetBackup();
+            this.installStep = "idle";
+            this.fail("backup", new Error(why));
+            return;
+          }
+          throw new Error(why);
         }
-        throw new Error(why);
       }
       const update = FirmwareUpdate.ferrite(this.ferrite!.bytes, this.patch ?? undefined);
       await this.flash(update, "Ferrite");
