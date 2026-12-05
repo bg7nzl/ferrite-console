@@ -1,7 +1,8 @@
 # macOS then Windows desktop builds. Ferrite is the sibling checkout Console compiles against
 # (Cargo path deps, fonts, and the settings record). ref ft8-dev is bg7nzl/ferrite: ferrite main
 # 73bd383c plus FT8 dev (including what::FT8_QSO and what::FT8_CFG), so Console matches that firmware.
-# Unsigned: no updater key and no Apple Developer ID. The bundles do not include a firmware image.
+# macOS is ad-hoc signed (`signingIdentity: "-"`). A linker signature alone makes CoreBluetooth
+# return an empty scan. No Apple Developer ID and no hardened runtime. The bundles do not include a firmware image.
 name: desktop
 
 on:
