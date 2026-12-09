@@ -6,7 +6,7 @@
   import { satellites, ageDays, ageLevel, declText } from "../satellites.svelte";
   import { radio } from "../radio.svelte";
   import { loadCore, P, satNextPasses, type SatCustomTp, type SatPass, type SatRow, type SatTp } from "../core";
-  import { twoWay } from "../satpicks";
+  import { RS44, twoWay } from "../satpicks";
   import SatMap from "../components/SatMap.svelte";
   import { library } from "../library.svelte";
   import { canLocate, here } from "../here";
@@ -165,6 +165,12 @@
     </div>
     <div class="grp">
       <button class="btn quiet" disabled={satellites.loadingFile} onclick={() => satellites.loadFile(true)} title="Fetch the satellite list again">Reload list</button>
+      <button
+        class="btn"
+        disabled={satellites.rs44Busy}
+        onclick={() => satellites.updateRs44()}
+        title="Fetch RS-44's latest elements from CelesTrak and keep it on the radio with its 145.965/435.640 MHz FM transponder">Update RS-44</button
+      >
     </div>
     <div class="grp">
       <label class="check" title="On each connect, a radio holding satellites gets fresh elements when the list is newer (at most once a day)">
@@ -205,6 +211,8 @@
   {/if}
   {#if satellites.pickNote}<div class="pg-banner" role="alert" data-k="pick-note">{satellites.pickNote}</div>{/if}
   {#if customNote}<div class="pg-banner ok" aria-live="polite" data-k="custom-note">{customNote}</div>{/if}
+  {#if satellites.rs44Error}<div class="pg-banner" role="alert" data-k="rs44-error">{satellites.rs44Error}</div>{/if}
+  {#if satellites.rs44Note}<div class="pg-banner ok" aria-live="polite" data-k="rs44-note">{satellites.rs44Note}</div>{/if}
 
   {#if formOpen}
     <section class="custom" aria-label="Your satellite">
@@ -281,22 +289,32 @@
             {#each rows as { s, only } (s.id)}
               <tr class="pickable" class:shown={onMap?.id === s.id} data-sat={s.id} title="Show on the map" onclick={() => show(s.id)}>
                 <td class="pick" onclick={(e) => e.stopPropagation()}
-                  >{#if !only}<input
-                      type="checkbox"
-                      aria-label="Pick {s.short}"
-                      checked={pickedIds.has(s.id)}
-                      onchange={(e) => pickBox(s, e.currentTarget.checked, e)}
-                    />{/if}</td
+                  >{#if !only}{#if s.id === RS44}<input
+                        type="checkbox"
+                        aria-label="Pick {s.short}"
+                        checked
+                        disabled
+                        title="RS-44 stays on the radio: the RS44 screen needs it"
+                      />{:else}<input
+                        type="checkbox"
+                        aria-label="Pick {s.short}"
+                        checked={pickedIds.has(s.id)}
+                        onchange={(e) => pickBox(s, e.currentTarget.checked, e)}
+                      />{/if}{/if}</td
                 >
                 <td
                   ><span class="nm">{s.short}</span>{#if customIds.has(s.id)}<span class="tag blue dim-tag">yours</span>{:else if s.status !== "active" && !only}<span class="tag dim-tag"
                       >{s.status}</span
                     >{/if}{#if !only && !twoWay(s)}<span class="tag dim-tag">receive only</span>{/if}{#if s.name !== s.short}<span class="full sub small">{s.name}</span>{/if}{#if customIds.has(s.id)}<span
                       class="mine"
-                      ><button class="btn quiet" onclick={(e) => (e.stopPropagation(), openForm(s.id))}>Edit</button><button
-                        class="btn quiet"
-                        onclick={(e) => (e.stopPropagation(), remove(s))}>Remove</button
-                      ></span
+                      >{#if s.id === RS44}<button class="btn quiet" disabled title="RS-44 is pinned: use Update RS-44">Edit</button><button
+                          class="btn quiet"
+                          disabled
+                          title="RS-44 is pinned: use Update RS-44">Remove</button
+                        >{:else}<button class="btn quiet" onclick={(e) => (e.stopPropagation(), openForm(s.id))}>Edit</button><button
+                          class="btn quiet"
+                          onclick={(e) => (e.stopPropagation(), remove(s))}>Remove</button
+                        >{/if}</span
                     >{/if}</td
                 >
                 <td class="nowrap pass" class:up={next.get(s.id)?.aos !== undefined && next.get(s.id)!.aos <= now}>{passCell(s.id)}</td>

@@ -30,7 +30,8 @@ import { radio } from "./radio.svelte";
 import { radioPlace } from "./radioplace";
 import { library } from "./library.svelte";
 import { sites } from "./sites.svelte";
-import { merged, picked, toggle } from "./satpicks";
+import { merged, picked, toggle, RS44 } from "./satpicks";
+import { fetchRs44, rs44Custom, upsertCustom } from "./satrs44";
 
 const AUTO_KEY = "satsAutoSync";
 const CLOCK_KEY = "clockOnConnect";
@@ -143,6 +144,10 @@ class Satellites {
   }
   /** A pick refused (past 32) or a custom satellite's note. */
   pickNote = $state("");
+  /** RS-44's update: in flight, its error (the record and pick stay), its note. */
+  rs44Busy = $state(false);
+  rs44Error = $state("");
+  rs44Note = $state("");
 
   /** The link each connect's check ran for (once a connection). */
   private syncedFor: Link | null = null;
@@ -165,6 +170,7 @@ class Satellites {
       this.fileText = text;
       this.fileKept = kept;
       this.file = f;
+      this.reconcilePicks();
       return f;
     } catch (e) {
       this.fileError = `The satellite list didn't load: ${(e as Error).message}`;
@@ -191,13 +197,32 @@ class Satellites {
 
   /** SAT-27: the picked catalogue numbers, in the list's order. */
   get pickedIds(): number[] {
-    return picked(this.list, this.customIds, this.#picks, this.max);
+    return picked(this.list, this.customIds, this.#picks, this.max).ids;
+  }
+
+  /**
+   * SAT-27: the owner's stored picks, made to fit again after RS-44 needs a place: the picks are kept (so the ticks
+   * show what is on the radio) and `pickNote` names every satellite left out, which the owner can pick back.
+   * The default picks (never stored) make room quietly.
+   */
+  private reconcilePicks() {
+    if (this.#picks === null) return;
+    const { ids, dropped } = picked(this.list, this.customIds, this.#picks, this.max);
+    if (!dropped.length) return;
+    const name = (id: number) => this.list.find((s) => s.id === id)?.short ?? String(id);
+    const names = dropped.map(name);
+    const whose = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+    this.setPicks(ids);
+    this.pickNote = `RS-44 took the last place: ${whose} ${dropped.length === 1 ? "is" : "are"} no longer picked.`;
   }
 
   /** What Write and the sync put on the radio (SAT-27): the picked satellites, in the list's order. */
   get toWrite(): SatRow[] {
+    const list = this.list;
     const ids = new Set(this.pickedIds);
-    return this.list.filter((s) => ids.has(s.id));
+    // RS-44 is never left off (the RS44 screen needs it), even if the picks somehow omit it.
+    if (list.some((s) => s.id === RS44)) ids.add(RS44);
+    return list.filter((s) => ids.has(s.id));
   }
 
   /** SAT-27: a tick changed; past the radio's places it is refused, and `pickNote` says why. */
@@ -229,6 +254,7 @@ class Satellites {
       }
     });
     this.customRows = this.#built.filter((r): r is SatRow => !!r);
+    this.reconcilePicks();
   }
   /** Each custom satellite's row (null: doesn't read), by its place in `custom`. */
   #built: (SatRow | null)[] = [];
@@ -262,6 +288,34 @@ class Satellites {
     }
     if (was !== null && was !== row.id && this.#picks?.includes(was)) this.setPicks(this.#picks.map((x) => (x === was ? row.id : x)));
     return notes.join(" ");
+  }
+
+  /**
+   * RS-44 (NORAD 44909), the "Update RS-44" button: its elements from CelesTrak as a custom satellite (the RS44
+   * screen's frequencies), replacing the one it already has, and kept with Console's settings. A failed fetch (offline,
+   * CelesTrak down, a bad answer) leaves the record and its pick exactly as they were.
+   */
+  async updateRs44(): Promise<void> {
+    if (this.rs44Busy) return;
+    this.rs44Busy = true;
+    this.rs44Error = "";
+    this.rs44Note = "";
+    try {
+      const t = await fetchRs44();
+      const c = rs44Custom(t);
+      await loadCore();
+      const row = satCustom(c); // throws what to fix (its checksums, the bands)
+      this.#custom = upsertCustom(this.#custom, c);
+      keep(CUSTOM_KEY, this.#custom);
+      this.rebuildCustom();
+      // the pinned pick follows on its own; reconcilePicks (in rebuildCustom) makes a stored full list room for it
+      const data = new Date(row.epoch * 1000).toISOString().slice(0, 16).replace("T", " ");
+      this.rs44Note = `RS-44 updated (${t.name}): elements of ${data} UTC, 145.965 ↑ 435.640 ↓ FM.`;
+    } catch (e) {
+      this.rs44Error = `RS-44 wasn't updated: ${(e as Error).message}. The record and its pick stay as they were.`;
+    } finally {
+      this.rs44Busy = false;
+    }
   }
 
   /** SAT-26: remove a custom satellite (its pick goes with it; the list's own satellite with its number comes back). */
