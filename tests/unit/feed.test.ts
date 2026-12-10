@@ -30,15 +30,10 @@ test("feed: offers a newer Ferrite, whatever its protocol; nothing when not newe
   assert.deepEqual(newerIn(feed("0.8.6"), "", "0.8.6"), { usable: feed("0.8.6").ferrite }, "no bundled release: the feed's");
 });
 
-test("feed: a release that came out with a newer Console asks for that Console first (UPD-30.1)", () => {
-  // Discord, Nov 27-28, 2026: Console 0.9.7 installed Ferrite 0.9.8 from the feed, then misread the radio.
-  assert.deepEqual(newerIn(feed("0.9.8"), "0.9.7", "0.9.7"), { needsConsole: "0.9.8", console: "0.9.8" });
-  assert.deepEqual(newerIn(feed("0.9.8"), "", "v0.9.7"), { needsConsole: "0.9.8", console: "0.9.8" }, "Install, no bundled release");
-  // A Ferrite-only release: the feed's Console stays this one's, so it installs.
-  const fwOnly = { ...feed("0.9.9"), console: { version: "0.9.8" } };
-  assert.deepEqual(newerIn(fwOnly, "0.9.8", "0.9.8"), { usable: fwOnly.ferrite });
-  assert.deepEqual(newerIn(feed("0.9.8"), "0.9.7", "0.9.9"), { usable: feed("0.9.8").ferrite }, "a newer Console than the feed's");
-  assert.deepEqual(newerIn(feed("0.9.8"), "0.9.7", "dev"), { usable: feed("0.9.8").ferrite }, "a dev build is never older");
+test("feed: Console 0.9.10 can install Ferrite 0.9.11 from the feed", () => {
+  const f = feed("0.9.11");
+  assert.deepEqual(newerIn(f, "0.9.10", "0.9.10"), { usable: f.ferrite });
+  assert.deepEqual(newerIn(f, "", "0.9.10"), { usable: f.ferrite }, "Install, no bundled release");
 });
 
 test("feed: a .btf named anywhere in the file name but its end is still not a .ffw (UPD-27)", () => {

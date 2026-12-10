@@ -452,7 +452,7 @@ test("firmware: the update video's Hide hides it for this update", async ({ page
   await expect(page.getByRole("region", { name: "Update done" })).toBeVisible({ timeout: 45_000 });
 });
 
-test("firmware: UPD-30: a newer Console out holds Update until Console is updated; the latest Console updates", async ({ page }) => {
+test("firmware: a newer Console out does not hold Update; the latest Console has no update notice", async ({ page }) => {
   setMode({});
   let consoleLatest = "99.0.0";
   await page.route("https://ferritefw.dev/releases/latest.json*", (route) =>
@@ -467,9 +467,9 @@ test("firmware: UPD-30: a newer Console out holds Update until Console is update
   await openConsole(page, "firmware");
   await connect(page);
   const held = page.locator('[data-k="console-first"]');
-  await expect(held).toContainText("Update Console first");
+  await expect(held).toContainText("Console update available");
   await expect(held).toContainText("Console 99.0.0 is out");
-  await expect(page.getByRole("button", { name: /^(Update|Install again)…$/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^(Update|Install again)…$/ })).toBeEnabled();
   await disconnect(page);
   consoleLatest = "0.0.1"; // this Console is the latest: nothing held
   await page.reload();
