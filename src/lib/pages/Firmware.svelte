@@ -51,9 +51,8 @@
   const down = $derived(firmware.downgrade);
 
   void firmware.loadBundled();
-  // UPD-30 (Alex, Nov 27, 2026): firmware updates only from the latest Console, so a radio never runs a Ferrite newer
-  // than the Console that talks to it. A newer Console out (the desktop updater's or the feed's word): Update waits.
-  // Offline or the feed unread: nothing known, nothing held. A failed update's recovery is never held.
+  // A newer Console stays available as a separate update, but does not hold Ferrite updates in this fork.
+  // Offline or the feed unread: nothing known, nothing shown. A failed update's recovery is never held.
   void appUpdate.check();
   const consoleFirst = $derived(appUpdate.version);
 
@@ -97,8 +96,8 @@
     {/if}
     {#if consoleFirst}
       <div class="power" role="alert" data-k="console-first">
-        <strong>Update Console first.</strong>
-        <p>Console {consoleFirst} is out. Ferrite updates only from the latest Console, so the radio and Console always speak the same version.{isTauri() ? "" : " On the web, reload this page."}</p>
+        <strong>Console update available.</strong>
+        <p>Console {consoleFirst} is out. You can update Console separately; this fork does not hold Ferrite updates for it.{isTauri() ? "" : " On the web, reload this page for the latest Console."}</p>
         {#if appUpdate.installable}
           <button class="btn primary" disabled={appUpdate.busy} onclick={() => appUpdate.install()}>{appUpdate.busy ? "Updating Console…" : `Install Console ${consoleFirst} and restart`}</button>
           {#if appUpdate.error}<p class="sub">{appUpdate.error}</p>{/if}
@@ -110,7 +109,7 @@
       </div>
     {/if}
     <div class="row">
-      <button class="btn primary" disabled={!!consoleFirst || !latest || (!!check && !ok) || (!!down && "refuse" in down) || (needsPowerCycle && !powerCycled)} onclick={() => (wizard = true)}>{current ? "Install again…" : "Update…"}</button>
+      <button class="btn primary" disabled={!latest || (!!check && !ok) || (!!down && "refuse" in down) || (needsPowerCycle && !powerCycled)} onclick={() => (wizard = true)}>{current ? "Install again…" : "Update…"}</button>
       {#if connected && current}<span class="sub">Up to date.</span>{/if}
     </div>
     {#if down}
