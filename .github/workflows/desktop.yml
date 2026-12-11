@@ -61,8 +61,26 @@ jobs:
       - name: npm ci
         run: npm ci --no-audit --no-fund
 
+      # create-dmg attaches a scratch image and asks Finder to detach it. Spotlight
+      # and XProtect can still hold the fresh .app mounted, which aborts the build
+      # with `hdiutil: couldn't eject "disk2" - Resource busy`. Stop indexing, and
+      # retry the bundle step; the release binaries are reused on every attempt.
+      - name: disable Spotlight indexing
+        run: sudo mdutil -a -i off
+
       - name: tauri build
-        run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+        run: |
+          for attempt in 1 2 3; do
+            if npx tauri build --target universal-apple-darwin --bundles app,dmg; then
+              exit 0
+            fi
+            echo "tauri build failed (attempt ${attempt}/3), retrying in 15s..."
+            for vol in /Volumes/Ferrite*; do
+              [ -d "$vol" ] && hdiutil detach "$vol" -force || true
+            done
+            sleep 15
+          done
+          exit 1
 
       - name: list bundles
         run: find target -path '*/release/bundle/*' | sort
