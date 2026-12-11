@@ -20,7 +20,10 @@ concurrency:
 jobs:
   macos:
     name: macos
-    runs-on: macos-latest
+    # The arm64 pool (macos-latest/macos-15/macos-26) has been starved for weeks:
+    # jobs queue ~15 minutes, are never acquired, and the run fails. The Intel
+    # pool is separate, and universal-apple-darwin cross-compiles aarch64 from it.
+    runs-on: macos-15-intel
     defaults:
       run:
         shell: bash
@@ -74,7 +77,7 @@ jobs:
 
   windows:
     name: windows
-    needs: macos
+    # Build independently: a macOS runner outage used to skip this job entirely.
     runs-on: windows-latest
     defaults:
       run:
