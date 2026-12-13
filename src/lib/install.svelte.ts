@@ -1459,6 +1459,16 @@ class Install {
     this.restoreTyped = "";
   }
 
+  /** The Done step put away (closed, or the wizard opened again): the next install starts at Connect, and the backup
+   *  of the radio that now runs Ferrite is forgotten with it (BACKUP-2.1: the next radio takes its own, and nothing
+   *  writes until it is saved). Without this the flow stayed on Done for the rest of the session. */
+  startOver() {
+    if (this.running || this.installStep !== "done") return;
+    this.forgetBackup();
+    this.installStep = "idle";
+    this.installed = "";
+  }
+
   /** The radio runs stock again: the install card starts over (the backup stays: it is still this radio's). */
   private backOnStock() {
     this.restoreWrote = false;
@@ -1469,6 +1479,21 @@ class Install {
     this.installStep = "idle";
     this.installed = "";
     this.message = "";
+  }
+
+  /** BACKUP-8: a finished Back to stock starts over (another radio, or this one again). The picked files stay; the
+   *  radio's ID, the battery and the progress start anew, and the cable is let go (the radio runs stock, which has no
+   *  link for Console to hold). */
+  async restoreAgain() {
+    if (this.running || this.restoreStep !== "done") return;
+    this.resetRestore();
+    this.restoreBattery = null;
+    this.restoreBatteryGoOn = false;
+    this.restoreNoFerrite = false;
+    this.error = "";
+    this.errorAt = "";
+    this.message = "";
+    await this.disconnect();
   }
 
   get restoreBlock(): string {

@@ -148,6 +148,15 @@ test("firmware: a whole update through the fake bootloader, then connected again
   await expect(page.getByRole("status")).toContainText("Connected: Bridge");
   await shot(page, info, "62-firmware-done");
 
+  // The Done step put away by leaving the page (not Close) starts Update over: no stale Done when the page is back.
+  await page.evaluate(() => (location.hash = "#/channels"));
+  await expect.poll(() => page.evaluate(() => (window as any).ferrite.firmware.stage)).toBe("pick");
+  await page.evaluate(() => (location.hash = "#/firmware"));
+  await pickImage(page, "ferrite-test.btf", btf);
+  await pressUpdate(page);
+  await expect(wizard(page).getByRole("button", { name: "Update", exact: true })).toBeVisible(); // the Check step
+  await expect(page.getByRole("region", { name: "Update done" })).toHaveCount(0);
+
   const r = result();
   expect(r.errors).toEqual([]);
   expect(r.blocks).toBe(24);

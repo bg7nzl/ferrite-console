@@ -16,8 +16,19 @@
   import { signatureText } from "../signature";
   import { batteryAllows, batteryCheck } from "../batteryGuard";
   import { appUpdate } from "../updates.svelte";
+  import { onMount } from "svelte";
 
   let { onclose }: { onclose: () => void } = $props();
+
+  // The Done step put away by leaving the page (a link, the browser's back) rather than Close: the next update starts
+  // at Check again, not on Done (Close clears it too, firmware.svelte.ts). An update left while it ran keeps going and
+  // finishes as done with no wizard mounted: opening the wizard on that starts it over as well.
+  onMount(() => {
+    if (firmware.stage === "done") firmware.clearFile();
+    return () => {
+      if (firmware.stage === "done") firmware.clearFile();
+    };
+  });
 
   const check = $derived(firmware.check);
   const ok = $derived(!!check && check.problems.length === 0);

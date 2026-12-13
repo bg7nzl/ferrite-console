@@ -150,6 +150,9 @@
     {#if I.restoreStep === "done"}
       <div class="good-box" role="region" aria-label="Back on stock">
         <p><strong>Done.</strong> The radio restarts on stock firmware with your stock data.</p>
+        <div class="row">
+          <button class="btn" onclick={() => I.restoreAgain()}>Start over…</button>
+        </div>
       </div>
     {/if}
   </section>

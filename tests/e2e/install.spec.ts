@@ -220,6 +220,16 @@ test("install: back up, save, install; no SSB file asked for", async ({ page }, 
   await expect(page.getByRole("region", { name: "Installed" })).toContainText("connected to it as usual", { timeout: 20_000 });
   await shot(page, info, "72-install-done");
 
+  // Put away, the Done step starts the flow over instead of staying on Done for the session: Connect again, and the
+  // radio's backup forgotten (BACKUP-2.1: the next radio takes its own).
+  await b.locator(".row").getByRole("button", { name: "Close" }).click();
+  await expect(wizard(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/install$/); // the focus page is gone: the shell's Install page is up
+  await page.getByRole("button", { name: /install…/ }).click();
+  await expect(step(page)).toHaveText("Connect");
+  await expect(page.getByRole("region", { name: "Installed" })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).ferrite.install.backupStep)).toBe("idle");
+
   const rs = results();
   expect(rs.length).toBe(2);
   expect(rs[0].reader).toBe(true);
@@ -257,6 +267,14 @@ test("install: skip the backup, then install with no dump", async ({ page }) => 
   await b.getByRole("button", { name: "Install Ferrite" }).click();
   await expect(page.getByRole("region", { name: "Installed" })).toContainText("The radio runs Ferrite v", { timeout: 60_000 });
   await expect(b.locator('[data-k="no-backup"]')).toBeVisible();
+
+  // The Done step put away: a skipped backup isn't carried into the next install either.
+  await b.locator(".row").getByRole("button", { name: "Close" }).click();
+  await expect(wizard(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/install$/); // the focus page is gone: the shell's Install page is up
+  await page.getByRole("button", { name: /install…/ }).click();
+  await expect(step(page)).toHaveText("Connect");
+  expect(await page.evaluate(() => (window as any).ferrite.install.skipBackup)).toBe(false);
 
   expect(existsSync(join(dir(), "mode.dump.json"))).toBe(false);
   const rs = results();
@@ -480,6 +498,12 @@ test("back to stock: the backup into Ferrite's ranges, never calibration or the 
   await back.getByRole("button", { name: "Back to stock" }).click();
   await expect(page.getByRole("region", { name: "Back on stock" })).toBeVisible({ timeout: 120_000 });
   await shot(page, info, "74-restore-done");
+
+  // Start over: a finished Back to stock lets go of the cable and returns to the page's start, for another radio.
+  await back.getByRole("button", { name: "Start over…" }).click();
+  await expect(page.getByRole("region", { name: "Back on stock" })).toHaveCount(0);
+  await expect(back.getByRole("button", { name: "Back to stock" })).toBeVisible();
+  await expect(page.getByText("Disconnected", { exact: true })).toBeVisible({ timeout: 20_000 });
 
   const r = restoreResult();
   expect(r.errors).toEqual([]);

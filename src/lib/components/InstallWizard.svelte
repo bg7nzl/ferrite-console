@@ -11,10 +11,18 @@
   import { saveLine } from "../download";
   import { signatureText } from "../signature";
   import { bridgeEnabled } from "../transport/bridge";
+  import { onMount } from "svelte";
 
   let { onclose, home = "#/live" }: { onclose: () => void; home?: string } = $props();
   const bridge = bridgeEnabled();
   void I.load();
+
+  // The Done step put away (Close, Escape, Open Live View, or the page left) starts the flow over: its backup was that
+  // radio's, and the next one takes its own (BACKUP-2.1). Opening the wizard on a stale Done does the same.
+  onMount(() => {
+    if (I.installStep === "done") I.startOver();
+    return () => I.startOver();
+  });
 
   const names = ["Connect", "Back up", "Install", "Done"];
   const step = $derived(I.installStep === "done" ? 4 : I.installStep !== "idle" || I.unlocked ? 3 : I.connected || I.backupStep !== "idle" ? 2 : 1);
