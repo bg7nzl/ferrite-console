@@ -479,6 +479,12 @@ test("firmware: a newer Console out does not hold Update; the latest Console has
   await expect(held).toContainText("Console update available");
   await expect(held).toContainText("Console 99.0.0 is out");
   await expect(page.getByRole("button", { name: /^(Update|Install again)…$/ })).toBeEnabled();
+  // The wizard's own Update button is not held either: an unsigned test file goes in and the button stays enabled.
+  await allowUnsigned(page);
+  await pickImage(page, "ferrite-test.btf", testBtf(8));
+  await pressUpdate(page);
+  await expect(wizard(page).getByRole("button", { name: "Update", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
   await disconnect(page);
   consoleLatest = "0.0.1"; // this Console is the latest: nothing held
   await page.reload();
