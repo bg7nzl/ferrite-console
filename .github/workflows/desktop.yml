@@ -61,6 +61,14 @@ jobs:
       - name: npm ci
         run: npm ci --no-audit --no-fund
 
+      # ferrite-app's build runs tools/mkworld.py, which rasterises the map with Pillow.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: map rasteriser
+        run: python3 -m pip install pillow
+
       # create-dmg attaches a scratch image and asks Finder to detach it. Spotlight
       # and XProtect can still hold the fresh .app mounted, which aborts the build
       # with `hdiutil: couldn't eject "disk2" - Resource busy`. Stop indexing, and
@@ -133,6 +141,14 @@ jobs:
 
       - name: npm ci
         run: npm ci --no-audit --no-fund
+
+      # ferrite-app's build runs tools/mkworld.py, which rasterises the map with Pillow.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: map rasteriser
+        run: python3 -m pip install pillow
 
       - name: tauri build
         run: npx tauri build --bundles nsis
