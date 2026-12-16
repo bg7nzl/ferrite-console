@@ -1,22 +1,22 @@
-// FT8 internal settings (`what::FT8_CFG`): Grid, TX offset, Hold offset, Power (Hold-OK menu on the radio).
-import { ft8CfgCheck, ft8CfgFromRecord, ft8CfgRecord, P, type Ft8Cfg } from "./core";
+// FTX internal settings (`what::FT8_CFG`): Grid, TX offset, Hold offset, Power (Hold-OK menu on the radio).
+import { ftxCfgCheck, ftxCfgFromRecord, ftxCfgRecord, P, type FtxCfg } from "./core";
 import { RadioError } from "./link";
 import { radio } from "./radio.svelte";
 
-export type { Ft8Cfg };
+export type { FtxCfg };
 
 const BAD_ARG = 3;
 
 function linkError(e: unknown): string {
   if (e instanceof RadioError && e.status === BAD_ARG) {
-    return "This radio's firmware does not support FT8 settings over the link yet (bad argument). Update to the latest ft8-dev firmware.";
+    return "This radio's firmware does not support FTX settings over the link yet (bad argument). Update the radio's firmware.";
   }
   return (e as Error).message;
 }
 
-class Ft8SettingsStore {
-  cfg = $state<Ft8Cfg | null>(null);
-  base = $state<Ft8Cfg | null>(null);
+class FtxSettingsStore {
+  cfg = $state<FtxCfg | null>(null);
+  base = $state<FtxCfg | null>(null);
   busy = $state("");
   error = $state("");
   notice = $state("");
@@ -29,11 +29,11 @@ class Ft8SettingsStore {
     const link = radio.connectedLink;
     if (!link) return;
     this.error = "";
-    this.busy = "Reading FT8 settings";
+    this.busy = "Reading FTX settings";
     try {
       const rec = await link.readRecord(P.what.FT8_CFG, 0);
-      const c = rec ? ft8CfgFromRecord(rec) : null;
-      if (!c) throw new Error("The radio's FT8 settings record didn't parse.");
+      const c = rec ? ftxCfgFromRecord(rec) : null;
+      if (!c) throw new Error("The radio's FTX settings record didn't parse.");
       this.cfg = c;
       this.base = { ...c };
       this.notice = "Read from radio.";
@@ -47,17 +47,17 @@ class Ft8SettingsStore {
   async write() {
     const link = radio.connectedLink;
     if (!link || !this.cfg) return;
-    const bad = ft8CfgCheck(this.cfg);
+    const bad = ftxCfgCheck(this.cfg);
     if (bad) {
       this.error = bad;
       return;
     }
     this.error = "";
-    this.busy = "Writing FT8 settings";
+    this.busy = "Writing FTX settings";
     try {
-      const rec = ft8CfgRecord(this.cfg);
+      const rec = ftxCfgRecord(this.cfg);
       await link.writeRecord(P.what.FT8_CFG, 0, rec);
-      const saved = ft8CfgFromRecord(rec) ?? { ...this.cfg };
+      const saved = ftxCfgFromRecord(rec) ?? { ...this.cfg };
       this.cfg = saved;
       this.base = { ...saved };
       this.notice = "Written to radio.";
@@ -68,7 +68,7 @@ class Ft8SettingsStore {
     }
   }
 
-  patch(p: Partial<Ft8Cfg>) {
+  patch(p: Partial<FtxCfg>) {
     if (!this.cfg) return;
     this.cfg = { ...this.cfg, ...p };
   }
@@ -87,4 +87,4 @@ class Ft8SettingsStore {
   }
 }
 
-export const ft8cfg = new Ft8SettingsStore();
+export const ftxcfg = new FtxSettingsStore();

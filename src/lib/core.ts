@@ -88,7 +88,7 @@ export type Protocol = {
   msg: Record<"HELLO" | "INFO" | "AUTH" | "READ" | "WRITE" | "DELETE" | "BEGIN" | "END" | "SLOT" | "BAUD" | "REBOOT" | "KEY" | "CMD" | "MORE" | "UI" | "READ_MANY" | "WRITE_MANY" | "USED" | "LOG_READ" | "SUBSCRIBE" | "EVENT" | "HEARD" | "MSGS" | "MSG_SEND" | "MSG_STOP" | "MSG_DELETE" | "MSG_READ" | "AUDIO" | "AUDIO_DATA" | "DATA_READ" | "DATA_WRITE" | "CLOCK" | "STATE" | "TUNE" | "BEACON" | "SSB_WRITE", number>;
   /** LINK-59: `DATA_READ`'s ops and its most bytes, and the erase unit. */
   data: { READ: number; CRC: number; READ_MAX: number; SECTOR: number };
-  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "PAGER_NAME" | "FT8_QSO" | "FT8_CFG", number>;
+  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "PAGER_NAME" | "FTX_QSO" | "FT8_CFG", number>;
   /** The link protocol this Console speaks (decision 385: 1 until Ferrite 0.9; a radio on another is only updated). */
   protocol: number;
   /** LINK-35.2: HELLO's capability bits (only what differs by build or session). */
@@ -763,8 +763,8 @@ export const logReadPayload = (before: number, max = 0): Uint8Array => wasm.log_
 export const parseLogPage = (rest: Uint8Array): { next: number; held: number; records: LogRecord[] } | null => JSON.parse(wasm.parse_log_page(rest));
 export const logCsv = (records: LogRecord[], times: string[]): string => wasm.log_csv(js(records), js(times));
 
-/** One FT8 QSO as the page edits it. Times are Unix seconds, UTC. `freq` is the radio's 10 Hz units. */
-export type Ft8Qso = {
+/** One FTX QSO as the page edits it. Times are Unix seconds, UTC. `freq` is the radio's 10 Hz units. */
+export type FtxQso = {
   start: number;
   end: number;
   myCall: string;
@@ -778,23 +778,25 @@ export type Ft8Qso = {
   freq: number;
   txHz: number;
   rxHz: number;
+  /** 0 FT8, 1 FT4. 2-14 stay as stored. 15 is unset and cannot be written back. */
+  mode: number;
 };
-export const ft8Record = (q: Ft8Qso): Uint8Array => wasm.ft8_record(js(q));
-export const ft8FromRecord = (rec: Uint8Array): Ft8Qso | null => JSON.parse(wasm.ft8_from_record(rec));
-export const ft8Check = (q: Ft8Qso): string => wasm.ft8_check(js(q));
+export const ftxRecord = (q: FtxQso): Uint8Array => wasm.ft8_record(js(q));
+export const ftxFromRecord = (rec: Uint8Array): FtxQso | null => JSON.parse(wasm.ft8_from_record(rec));
+export const ftxCheck = (q: FtxQso): string => wasm.ft8_check(js(q));
 /** ADIF of the radio's order (newest first). */
-export const ft8Adif = (qsos: Ft8Qso[]): string => wasm.ft8_adif(js(qsos));
+export const ftxAdif = (qsos: FtxQso[]): string => wasm.ft8_adif(js(qsos));
 
-/** FT8 internal settings (Hold-OK menu on the radio). */
-export type Ft8Cfg = {
+/** FTX internal settings (Hold-OK menu on the radio). */
+export type FtxCfg = {
   grid: string;
   txHz: number;
   holdTx: boolean;
   power: number;
 };
-export const ft8CfgRecord = (c: Ft8Cfg): Uint8Array => wasm.ft8_cfg_record(js(c));
-export const ft8CfgFromRecord = (rec: Uint8Array): Ft8Cfg | null => JSON.parse(wasm.ft8_cfg_from_record(rec));
-export const ft8CfgCheck = (c: Ft8Cfg): string => wasm.ft8_cfg_check(js(c));
+export const ftxCfgRecord = (c: FtxCfg): Uint8Array => wasm.ft8_cfg_record(js(c));
+export const ftxCfgFromRecord = (rec: Uint8Array): FtxCfg | null => JSON.parse(wasm.ft8_cfg_from_record(rec));
+export const ftxCfgCheck = (c: FtxCfg): string => wasm.ft8_cfg_check(js(c));
 
 // Live View from the radio's UI events (core/src/liveview.rs, LINK-47, LINK-48).
 export const LiveClient = wasm.LiveClient;

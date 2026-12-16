@@ -1,46 +1,46 @@
 <script lang="ts">
-  // FT8 › Settings: the radio's Hold-OK FT8 settings (Grid, TX offset, Hold offset, Power) via `what::FT8_CFG`.
+  // FTX › Settings: the radio's Hold-OK FTX settings (Grid, TX offset, Hold offset, Power) via `what::FT8_CFG`.
   import { radio } from "../radio.svelte";
-  import { ft8cfg } from "../ft8cfg.svelte";
-  import { ft8CfgCheck, loadCore } from "../core";
+  import { ftxcfg } from "../ftxcfg.svelte";
+  import { ftxCfgCheck, loadCore } from "../core";
 
   let coreUp = $state(false);
   void loadCore().then(() => (coreUp = true));
   const connected = $derived(radio.phase === "connected");
-  const problem = $derived(coreUp && ft8cfg.cfg ? ft8CfgCheck(ft8cfg.cfg) : "");
+  const problem = $derived(coreUp && ftxcfg.cfg ? ftxCfgCheck(ftxcfg.cfg) : "");
 
   let autoRead = false;
   $effect(() => {
-    if (connected && !ft8cfg.cfg && !ft8cfg.busy && !autoRead) {
+    if (connected && !ftxcfg.cfg && !ftxcfg.busy && !autoRead) {
       autoRead = true;
-      void ft8cfg.read();
+      void ftxcfg.read();
     }
     if (!connected) {
       autoRead = false;
-      ft8cfg.forget();
+      ftxcfg.forget();
     }
   });
 
   async function read() {
-    if (ft8cfg.pending && !confirm("Read from the radio and drop the unwritten edits?")) return;
-    await ft8cfg.read();
+    if (ftxcfg.pending && !confirm("Read from the radio and drop the unwritten edits?")) return;
+    await ftxcfg.read();
   }
 </script>
 
 <div class="pg">
-  <div class="pg-bar" role="toolbar" aria-label="FT8 settings">
+  <div class="pg-bar" role="toolbar" aria-label="FTX settings">
     <div class="grp">
-      <button class="btn" disabled={!connected || !!ft8cfg.busy} onclick={read}>Read</button>
-      <button class="btn primary" disabled={!connected || !!ft8cfg.busy || !ft8cfg.pending || !!problem} onclick={() => ft8cfg.write()}>Write</button>
-      <button class="btn quiet" disabled={!ft8cfg.pending || !!ft8cfg.busy} onclick={() => ft8cfg.revert()}>Undo</button>
+      <button class="btn" disabled={!connected || !!ftxcfg.busy} onclick={read}>Read</button>
+      <button class="btn primary" disabled={!connected || !!ftxcfg.busy || !ftxcfg.pending || !!problem} onclick={() => ftxcfg.write()}>Write</button>
+      <button class="btn quiet" disabled={!ftxcfg.pending || !!ftxcfg.busy} onclick={() => ftxcfg.revert()}>Undo</button>
     </div>
-    <span class="dim">{ft8cfg.busy || ft8cfg.notice}{ft8cfg.pending ? " · unwritten" : ""}</span>
+    <span class="dim">{ftxcfg.busy || ftxcfg.notice}{ftxcfg.pending ? " · unwritten" : ""}</span>
   </div>
-  {#if ft8cfg.error}<p class="problem" role="alert">{ft8cfg.error}</p>{/if}
-  {#if !connected}<p class="dim">Connect to read and edit the radio's FT8 settings.</p>{/if}
+  {#if ftxcfg.error}<p class="problem" role="alert">{ftxcfg.error}</p>{/if}
+  {#if !connected}<p class="dim">Connect to read and edit the radio's FTX settings.</p>{/if}
 
-  {#if ft8cfg.cfg}
-    {@const c = ft8cfg.cfg}
+  {#if ftxcfg.cfg}
+    {@const c = ftxcfg.cfg}
     <form class="form" onsubmit={(e) => e.preventDefault()}>
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
       <label>
@@ -50,7 +50,7 @@
           maxlength="6"
           placeholder="Auto (GPS)"
           value={c.grid}
-          oninput={(e) => ft8cfg.patch({ grid: e.currentTarget.value })}
+          oninput={(e) => ftxcfg.patch({ grid: e.currentTarget.value })}
         />
         <span class="hint dim">4 or 6 char Maidenhead locator (e.g. OL63), or blank for Auto (GPS / fixed position).</span>
       </label>
@@ -64,14 +64,14 @@
           max="2600"
           step="50"
           value={c.txHz}
-          oninput={(e) => ft8cfg.patch({ txHz: Number(e.currentTarget.value) || 0 })}
+          oninput={(e) => ftxcfg.patch({ txHz: Number(e.currentTarget.value) || 0 })}
         />
         <span class="hint dim">Base audio tone (100–2600 Hz; default 1500 Hz).</span>
       </label>
 
       <label>
         <span>Hold offset</span>
-        <select value={c.holdTx ? "1" : "0"} onchange={(e) => ft8cfg.patch({ holdTx: e.currentTarget.value === "1" })}>
+        <select value={c.holdTx ? "1" : "0"} onchange={(e) => ftxcfg.patch({ holdTx: e.currentTarget.value === "1" })}>
           <option value="0">Off (follow reply Hz)</option>
           <option value="1">On (hold TX offset)</option>
         </select>
@@ -80,12 +80,12 @@
 
       <label>
         <span>Power</span>
-        <select value={String(c.power)} onchange={(e) => ft8cfg.patch({ power: Number(e.currentTarget.value) })}>
+        <select value={String(c.power)} onchange={(e) => ftxcfg.patch({ power: Number(e.currentTarget.value) })}>
           <option value="0">Low</option>
           <option value="1">Mid</option>
           <option value="2">High</option>
         </select>
-        <span class="hint dim">FT8 TX power on 18 MHz and up.</span>
+        <span class="hint dim">FTX TX power on 18 MHz and up.</span>
       </label>
     </form>
   {/if}

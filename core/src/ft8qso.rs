@@ -1,12 +1,15 @@
-//! FT8 QSO records over the link (`what::FT8_QSO`) and an ADIF export of that list.
+//! FTX QSO records over the link (`what::FTX_QSO`) and an ADIF export of that list.
 //!
 //! The radio keeps the log in flash. Console reads every record, edits that copy, then writes it back as a whole:
 //! one empty record clears the log, and each record after it is appended, oldest first.
 
-use ferrite_core::ft8qso::{self, Ft8Cfg, Ft8Qso, StrBuf, CALL_CAP, CFG_LINK_LEN, LINK_LEN, NO_RST, TX_DELTA_MAX_HZ, TX_DELTA_MIN_HZ};
+use ferrite_core::ftx_qso::{
+    self as ft8qso, FtxCfg as Ft8Cfg, FtxQso as Ft8Qso, LogMode, StrBuf, CALL_CAP, CFG_LINK_LEN, LINK_LEN, NO_RST,
+    TX_DELTA_MAX_HZ, TX_DELTA_MIN_HZ,
+};
 use serde::{Deserialize, Serialize};
 
-/// FT8 internal settings as the page edits them (Hold-OK menu on the radio).
+/// FTX internal settings as the page edits them (Hold-OK menu on the radio).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cfg {
@@ -96,6 +99,8 @@ pub struct Qso {
     pub freq: u32,
     pub tx_hz: u16,
     pub rx_hz: u16,
+    /// `0` FT8, `1` FT4. `2..=14` are reserved and round-trip. `15` (all ones) is unset and cannot be written back.
+    pub mode: u8,
 }
 
 impl Qso {
@@ -143,6 +148,12 @@ impl Qso {
         if self.start == 0 || (self.end != 0 && self.end < self.start) {
             return Err("start time is required, and the end is not before it".into());
         }
+        if self.mode == 0x0F {
+            return Err("mode: unset. Choose FT8 or FT4, then write the log back".into());
+        }
+        if self.mode > 0x0E {
+            return Err("mode: 0 FT8, 1 FT4, or 2-14".into());
+        }
         Ok(Ft8Qso {
             start_time: self.start,
             end_time: self.end,
@@ -157,6 +168,7 @@ impl Qso {
             freq: self.freq,
             tx_hz: hz(self.tx_hz, "TX Hz")?,
             rx_hz: hz(self.rx_hz, "RX Hz")?,
+            mode: LogMode::from_nibble(self.mode),
         })
     }
 }
@@ -178,6 +190,7 @@ fn from_radio(q: &Ft8Qso) -> Qso {
         freq: q.freq,
         tx_hz: q.tx_hz,
         rx_hz: q.rx_hz,
+        mode: q.mode.nibble(),
     }
 }
 
@@ -197,12 +210,26 @@ pub fn check(q: &Qso) -> Option<String> {
 }
 
 /// ADIF 3 of these QSOs, newest last as a log is usually filed (the argument is newest first, as the radio lists them).
-pub fn adif(newest_first: &[Qso]) -> String {
+/// FT8 is `<MODE:3>FT8`. FT4 is LoTW's form, `<MODE:4>MFSK` and `<SUBMODE:3>FT4`. Mode 15 is unset.
+pub fn adif(newest_first: &[Qso]) -> Result<String, String> {
+    if newest_first.iter().any(|q| q.mode == 0x0F) {
+        return Err("Set FT8 or FT4 on each unset record and write it back before exporting.".into());
+    }
+    if newest_first.iter().any(|q| q.mode > 1) {
+        return Err("Export needs every record set to FT8 or FT4.".into());
+    }
     let mut out = String::from("ADIF export from Ferrite Console\n<ADIF_VER:5>3.1.4\n<PROGRAMID:7>Ferrite\n<EOH>\n\n");
     for q in newest_first.iter().rev() {
         tag(&mut out, "CALL", &q.peer_call);
         tag(&mut out, "STATION_CALLSIGN", &q.my_call);
-        tag(&mut out, "MODE", "FT8");
+        match q.mode {
+            0 => tag(&mut out, "MODE", "FT8"),
+            1 => {
+                tag(&mut out, "MODE", "MFSK");
+                tag(&mut out, "SUBMODE", "FT4");
+            }
+            _ => return Err("Export needs every record set to FT8 or FT4.".into()),
+        }
         let (date, on) = civil(q.start);
         tag(&mut out, "QSO_DATE", &date);
         tag(&mut out, "TIME_ON", &on);
@@ -223,7 +250,7 @@ pub fn adif(newest_first: &[Qso]) -> String {
         out.push_str("<EOR>\n");
     }
     let _ = LINK_LEN;
-    out
+    Ok(out)
 }
 
 fn tag(out: &mut String, name: &str, val: &str) {
@@ -297,6 +324,7 @@ mod tests {
             freq: 1_400_000 + 7_400,
             tx_hz: 1500,
             rx_hz: 1420,
+            mode: 0,
         }
     }
 
@@ -305,15 +333,27 @@ mod tests {
         let b = record(&one()).unwrap();
         let q = from_record(&b).unwrap();
         assert_eq!((q.my_call.as_str(), q.peer_call.as_str(), q.my_grid.as_str()), ("BG7NZL", "K1ABC", "OL63"));
-        assert_eq!((q.rst_sent, q.rst_rcvd, q.stage, q.doubtful), (Some(-8), Some(-12), 5, false));
+        assert_eq!((q.rst_sent, q.rst_rcvd, q.stage, q.doubtful, q.mode), (Some(-8), Some(-12), 5, false, 0));
         assert!(check(&Qso { stage: 0, ..one() }).is_some());
+        assert!(check(&Qso { mode: 16, ..one() }).is_some());
+        assert!(check(&Qso { mode: 15, ..one() }).is_some(), "all-ones is unset and cannot be written back");
+        let kept = from_record(&record(&Qso { mode: 2, ..one() }).unwrap()).unwrap();
+        assert_eq!(kept.mode, 2);
+        let mut old_bytes = record(&one()).unwrap();
+        old_bytes[52] = 0x0F;
+        assert_eq!(from_record(&old_bytes).unwrap().mode, 15, "an old record still reads as unset");
     }
 
     #[test]
     fn adif_files_the_oldest_first() {
-        let text = adif(&[one()]);
+        let text = adif(&[one()]).unwrap();
         assert!(text.contains("<CALL:5>K1ABC"));
         assert!(text.contains("<MODE:3>FT8"));
+        assert!(!text.contains("SUBMODE"));
+        let ft4 = adif(&[Qso { mode: 1, ..one() }]).unwrap();
+        assert!(ft4.contains("<MODE:4>MFSK"));
+        assert!(ft4.contains("<SUBMODE:3>FT4"));
+        assert!(adif(&[Qso { mode: 15, ..one() }]).is_err());
         assert!(text.contains("<QSO_DATE:8>20231114"));
         assert!(text.contains("<TIME_ON:6>221320"));
         assert!(text.contains("<RST_SENT:3>-08"));

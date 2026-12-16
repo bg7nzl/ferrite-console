@@ -117,7 +117,7 @@ pub fn protocol() -> String {
         "what": { "SETTINGS": what::SETTINGS, "CHANNEL": what::CHANNEL, "ZONE": what::ZONE, "PRESET": what::PRESET, "APRS": what::APRS, "POSITION": what::POSITION,
                   "QUICK": what::QUICK, "WAYPOINT": what::WAYPOINT, "DTMF": what::DTMF, "PRESET_SKIPS": what::PRESET_SKIPS,
                   "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN, "PAGER_NAME": what::PAGER_NAME,
-                  "FT8_QSO": what::FT8_QSO, "FT8_CFG": what::FT8_CFG },
+                  "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG },
         "limits": { "channels": channels::MAX_CHANNELS, "zones": ferrite_console_core::radioside::MAX_ZONES, "zoneCap": channels::ZONE_CAP,
                     "contacts": lists::CONTACT_MAX, "waypoints": lists::WAYPOINT_MAX, "sats": sats::MAX },
         "protocol": ferrite_console_core::link::PROTOCOL,
@@ -1416,7 +1416,7 @@ pub fn ft8_check(qso: &str) -> Result<String, JsError> {
 #[wasm_bindgen]
 pub fn ft8_adif(qsos: &str) -> Result<String, JsError> {
     let q: Vec<ferrite_console_core::ft8qso::Qso> = from_json(qsos, "qsos")?;
-    Ok(ferrite_console_core::ft8qso::adif(&q))
+    ferrite_console_core::ft8qso::adif(&q).map_err(|e| JsError::new(&e))
 }
 
 /// FT8 internal settings as a `what::FT8_CFG` link record, or the reason it is invalid.

@@ -976,6 +976,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "esftx"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bcc3fbec79c168020b0337b04ba15f38fd36d7ab000877863bf939684b571ba"
+
+[[package]]
 name = "event-listener"
 version = "5.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1014,11 +1020,11 @@ dependencies = [
 name = "ferrite-app"
 version = "0.9.10"
 dependencies = [
+ "esftx",
  "ferrite-core",
  "ferrite-ui",
  "uaprs",
  "ufmt",
- "uft8",
 ]
 
 [[package]]
@@ -1069,10 +1075,10 @@ dependencies = [
 name = "ferrite-core"
 version = "0.9.10"
 dependencies = [
+ "esftx",
  "uafsk",
  "udsc",
  "udsp",
- "uft8",
  "upocsag",
  "usstv",
 ]
@@ -4732,13 +4738,6 @@ name = "ufmt-write"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e87a2ed6b42ec5e28cc3b94c09982969e9227600b2e3dcbc1db927a84c06bd69"
-
-[[package]]
-name = "uft8"
-version = "0.1.0"
-dependencies = [
- "udsp",
-]
 
 [[package]]
 name = "ufx25"
