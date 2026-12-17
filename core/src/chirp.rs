@@ -154,10 +154,14 @@ pub fn export_report(channels: &[ChanView], zones: &[ZoneView]) -> Export {
     let mut out = COLUMNS.join(",");
     out.push_str("\r\n");
     for v in channels {
-        let Ok(c) = v.channel() else {
+        let Ok(c) = v.channel_for_fields() else {
             rep.left_out.push(v.number);
             continue;
         };
+        if crate::names::validate(&v.name, false).is_some() {
+            rep.left_out.push(v.number);
+            continue;
+        }
         rep.channels += 1;
         let g = &c.cfg;
         let (duplex, offset) = if v.rx_only {
@@ -474,17 +478,14 @@ pub fn import(text: &str, zones: &[ZoneView]) -> Result<Import, String> {
         };
         let mut v = ChanView::new(number as u16, rx);
         v.mode = m.to_string();
-        // Name: 16 characters of the name set (CHAN-31), others mapped to '-' as the radio would.
-        // Leading spaces are the name's (issue #85): CHIRP's reader keeps them and the radio holds them; trailing
-        // ones go, as the radio's names don't keep them (ChanView::channel).
+        // Name: UTF-8 up to CHANUTF's limits; leading spaces are the name's (issue #85), trailing ones go.
         let raw = field_of(r, "Name").trim_end().to_string();
-        let name = crate::channels::map_name(&raw);
-        if name.len() > 16 {
-            note(format!("name {raw:?} cut to 16 characters"));
-        } else if name != raw {
-            note(format!("name {raw:?}: characters a channel name can't hold became -"));
+        if let Some(e) = crate::names::validate(&raw, false) {
+            note(format!("name {raw:?}: {e}: skipped"));
+            out.skipped += 1;
+            continue;
         }
-        v.name = name.chars().take(16).collect::<String>().trim_end().to_string();
+        v.name = raw;
         // Duplex and offset. Offset may carry a sign (some tools write -0.600000): with Duplex blank it is the
         // direction, with + or - it must agree (issue #85).
         let off_text = get(r, "Offset").replace('\u{2212}', "-");
@@ -783,7 +784,7 @@ mod tests {
 8,UHF*1,447.00000,447.00000,,0.000,OFF,OFF,Wide,High,FM,0,0,false,false,false,,0,0,\r\n";
         let i = import(file, &zones()).unwrap();
         assert_eq!((i.channels.len(), i.skipped), (7, 0), "{:?}", i.notes);
-        assert_eq!(i.notes, ["line 8: name \"UHF*1\": characters a channel name can't hold became -"]);
+        assert!(i.notes.is_empty(), "{:?}", i.notes);
         let by = |n: u16| i.channels.iter().find(|c| c.number == n).unwrap();
         let c = by(1);
         assert_eq!((c.rx.as_str(), c.duplex.as_str(), c.tx_tone.as_str(), c.rx_tone.as_str(), c.zone), ("146.52000", "", "off", "off", Some(0)));
@@ -796,7 +797,7 @@ mod tests {
         let c = by(5);
         assert_eq!((c.duplex.as_str(), c.offset.as_str()), ("split", "437.80000"));
         assert_eq!((by(7).duplex.as_str(), by(7).tx_tone.as_str()), ("", "110.9"));
-        assert_eq!((by(8).name.as_str(), by(8).skip), ("UHF-1", true));
+        assert_eq!((by(8).name.as_str(), by(8).skip), ("UHF*1", true));
         // Not a list Console reads: says what it reads.
         assert!(import("Foo,Bar\r\n1,2\r\n", &[]).unwrap_err().contains("RX MHz"));
     }
@@ -825,17 +826,15 @@ mod tests {
         let d = by(4);
         assert_eq!(
             (d.name.as_str(), d.tx_tone.as_str(), d.rx_tone.as_str(), d.priority, d.power.as_str()),
-            ("DCS- inverted", "D023I", "D023N", true, "Mid")
+            ("DCS, inverted", "D023I", "D023N", true, "Mid")
         );
-        // CHAN-31: the comma isn't a name character: mapped to '-', with a note
-        assert!(i.notes.iter().any(|n| n.contains("DCS, inverted") && n.contains("became -")), "{:?}", i.notes);
         let x = by(5);
         assert_eq!((x.tx_tone.as_str(), x.rx_tone.as_str(), x.power.as_str()), ("110.9", "D754I", "Low"));
         let s = by(6);
         assert_eq!((s.duplex.as_str(), s.offset.as_str()), ("split", "437.80000"));
         assert!(by(7).rx_only);
         let l = by(9);
-        assert_eq!((l.name.as_str(), l.rx_tone.as_str(), l.step.as_str()), ("A very long chan", "off", "12.5 kHz"));
+        assert_eq!((l.name.as_str(), l.rx_tone.as_str(), l.step.as_str()), ("A very long channel name", "off", "12.5 kHz"));
         assert!(i.notes.iter().any(|n| n.contains("reverse squelch")));
     }
 
@@ -846,7 +845,7 @@ mod tests {
         let first = import(FILE, &z).unwrap().channels;
         let csv = export(&first, &z);
         assert!(csv.starts_with("Location,Name,Frequency,Duplex"));
-        assert!(csv.contains(",DCS- inverted,"));
+        assert!(csv.contains(",\"DCS, inverted\","));
         let again = import(&csv, &z).unwrap();
         assert!(again.notes.is_empty(), "{:?}", again.notes);
         assert_eq!(again.channels, first);
@@ -1180,13 +1179,27 @@ mod tests {
         assert_eq!(import(f, &[]).unwrap().channels[0].name, " Lead");
     }
 
-    /// Issue #85 item 7: a channel the radio can't hold (here a name with a character outside CHAN-31's set) is
-    /// left out of the export and said so, by number.
+    /// CHANUTF: CHIRP CSV keeps UTF-8 names both ways (no CHAN-31 mapping or 16-character cut).
+    #[test]
+    fn utf8_names_round_trip_through_csv() {
+        let mut a = chan(1, "146.52");
+        a.name = "北京中继".into();
+        let mut b = chan(2, "146.94");
+        b.name = "This name is longer than sixteen bytes".into();
+        let csv = export(&[a.clone(), b.clone()], &[]);
+        assert!(csv.contains("北京中继") && csv.contains("This name is longer than sixteen bytes"), "{csv}");
+        let got = import(&csv, &[]).unwrap();
+        assert_eq!(got.channels, [a, b]);
+        assert!(got.notes.is_empty(), "{:?}", got.notes);
+    }
+
+    /// Issue #85 item 7: a channel the radio can't hold (here a name with a control character) is left out of the
+    /// export and said so, by number.
     #[test]
     fn issue85_left_out_said() {
         let a = chan(1, "146.52");
         let mut b = chan(5, "146.52");
-        b.name = "Bad@name".into();
+        b.name = "Bad\nname".into();
         let mut c = chan(6, "146.52");
         c.rx = "not MHz".into();
         let e = export_report(&[a, b, c], &[]);

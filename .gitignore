@@ -12,6 +12,7 @@ test-results/
 playwright-report/
 /.claude/worktrees/
 public/firmware/
+public/fonts/
 __pycache__/
 /.env
 /personal.just

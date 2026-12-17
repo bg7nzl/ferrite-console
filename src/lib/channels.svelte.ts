@@ -20,6 +20,9 @@ import {
   type ChirpNewZone,
   decodePresets,
   decodeSet,
+  finishNameFonts,
+  NAME_FONT_FILES,
+  setNameFont,
   newChannel,
   newPreset,
   newZone,
@@ -58,6 +61,34 @@ import { partRadio, radio } from "./radio.svelte";
 
 /** A read's progress; total 0 is an indeterminate bar (how much is to come isn't known yet). */
 export type Progress = { label: string; done: number; total: number };
+
+/** CHANUTF: the naming fonts, fetched once from `/fonts/` (scripts/fonts.mjs copies them) and loaded into the core. */
+let nameFonts: Promise<void> | null = null;
+function ensureNameFonts(): Promise<void> {
+  nameFonts ??= (async () => {
+    for (let i = 0; i < NAME_FONT_FILES.length; i++) {
+      const r = await fetch(`/fonts/${NAME_FONT_FILES[i]}`);
+      if (!r.ok) throw new Error(`name font ${NAME_FONT_FILES[i]}: HTTP ${r.status}`);
+      setNameFont(i, new Uint8Array(await r.arrayBuffer()));
+    }
+    finishNameFonts();
+  })().catch((e) => {
+    nameFonts = null;
+    throw e;
+  });
+  return nameFonts;
+}
+
+/** Whether a name needs the Noto fonts (anything outside the radio's own CHAN-31 set). */
+function needsNameFonts(name: string): boolean {
+  return [...name].some((c) => !/[A-Za-z0-9 \-.\/_#+&()'!]/.test(c));
+}
+const CHAN31_NAME = /^[A-Za-z0-9 \-.\/_#+&()'!]*$/;
+/** CHANUTF: whether a name needs the v3 name pool (not pure CHAN-31, or more than 16 UTF-8 bytes). */
+function nameNeedsPool(name: string): boolean {
+  const n = name.replace(/ +$/, "");
+  return new TextEncoder().encode(n).length > 16 || !CHAN31_NAME.test(n);
+}
 /** CHAN-17: the radio's home channel (1-4000), null for none, undefined when not known (not read: a demo radio). */
 export type Home = number | null | undefined;
 /** The home channel a write sets (`home N` on the terminal after the records: the settings record isn't the table's). */
@@ -260,7 +291,14 @@ class Channels {
         zones.push(r);
       }
       const chans = [...cmap.entries()].sort((x, y) => x[0] - y[0]).map(([, r]) => r);
-      const { set, bad } = decodeSet(zones, chans);
+      // CHANUTF: v3 names point into the name pool; read it over DATA_READ when the radio has the capability and
+      // any channel record uses a pointer (name field at byte 8, tag 0xF1).
+      let pool: Uint8Array | undefined;
+      if ((link.caps & P.caps.CHAN_UTF8) !== 0 && chans.some((r) => r.length >= 24 && r[8] === 0xf1)) {
+        this.progress = { label: "Reading names…", done: 0, total: 0 };
+        pool = await link.dataReadAll(P.name.pool.start, P.name.pool.len);
+      }
+      const { set, bad } = decodeSet(zones, chans, pool);
       this.notes = bad;
       // LINK-53: positions. A read lists only the channels that have one.
       this.progress = { label: "Reading positions…", done: 0, total: 0 };
@@ -405,8 +443,24 @@ class Channels {
         } catch (e) {
           throw new Error(`stopping the scan: ${(e as Error).message}`);
         }
+        // CHANUTF-8: old firmware has no name pool, glyph pack or v3 records: refuse instead of writing a v2 record
+        // that would mangle the name or a v3 one it doesn't understand.
+        if ((link.caps & P.caps.CHAN_UTF8) === 0) {
+          const names = this.table.channels.filter((c) => nameNeedsPool(c.name));
+          if (names.length) {
+            const list = names.slice(0, 5).map((c) => `Ch ${c.number} ${JSON.stringify(c.name)}`).join(", ");
+            const more = names.length > 5 ? ` and ${names.length - 5} more` : "";
+            throw new Error(
+              `This radio's firmware doesn't support UTF-8 channel names: update it, or use names of 16 English characters or fewer (${list}${more}).`,
+            );
+          }
+        }
       }
       const { set: fresh, home: freshHome, presets: freshPresets, kept } = await this.backupRadio();
+      if (this.table.channels.some((c) => needsNameFonts(c.name))) {
+        this.progress = { label: "Loading name fonts…", done: 0, total: 0 };
+        await ensureNameFonts();
+      }
       const plan = writePlan(fresh, this.table);
       // Range presets: only to a radio that gave them, and only when the table's differ from what it holds now.
       const want = $state.snapshot(this.presets) as Preset[];
@@ -729,6 +783,7 @@ class Channels {
       }
     }
     const next = { ...($state.snapshot(c) as Channel), [k]: v };
+    if (k === "name") delete next.name_ref; // an edited name gets a fresh pool record on write
     let out = next;
     try {
       out = normalizeChannel(next);
@@ -774,6 +829,7 @@ class Channels {
     this.table.channels = this.table.channels.map((c) => {
       if (!want.has(c.number)) return c;
       const next = { ...($state.snapshot(c) as Channel), ...patch };
+      if (patch.name !== undefined) delete next.name_ref;
       try {
         return normalizeChannel(next);
       } catch {

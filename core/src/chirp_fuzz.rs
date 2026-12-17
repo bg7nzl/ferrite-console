@@ -148,7 +148,7 @@ fn case(seed: u64) {
     let mut seen = std::collections::BTreeSet::new();
     for c in &got.channels {
         assert!(seen.insert(c.number), "channel {} twice; {}", c.number, ctx());
-        assert!(c.channel().is_ok(), "{:?}: {:?}; {}", c, c.channel(), ctx());
+        assert!(c.channel_for_fields().is_ok(), "{:?}: {:?}; {}", c, c.channel_for_fields(), ctx());
         assert_eq!(c.normal().as_ref(), Ok(c), "not normal; {}", ctx());
         assert_eq!(check_channel(c, pre.len() as u16), None, "{c:?}; {}", ctx());
         let z = ZoneView { scan_all: true, ..ZoneView::new(1, "Z") };

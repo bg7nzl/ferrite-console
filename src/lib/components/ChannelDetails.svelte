@@ -1,7 +1,7 @@
 <script lang="ts">
   // The side panel: every field of one channel, edited through the same core checks as the table's row (normalised
   // as the radio would hold it; a value that doesn't parse stays as typed and the problem shows here).
-  import { channelTx, checkChannel, parsePosition, positionView, type Channel, type Choices, type Zone } from "../core";
+  import { channelTx, checkChannel, parsePosition, positionView, P, type Channel, type Choices, type Zone } from "../core";
   import { channels } from "../channels.svelte";
 
   let {
@@ -93,7 +93,13 @@
     </label>
     <label>
       <span>Name</span>
-      <input value={c.name} maxlength="16" onchange={text("name")} aria-label="Channel name" />
+      <input
+        value={c.name}
+        onchange={text("name")}
+        aria-label="Channel name"
+        spellcheck="false"
+        title={`UTF-8 channel name: up to ${P.name.rawMax} bytes or ${P.name.glyphsMax} glyphs`}
+      />
     </label>
     <label>
       <span>RX MHz</span>

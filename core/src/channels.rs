@@ -19,19 +19,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_CHANNELS: u16 = ferrite_app::chan::MAX_CHANNELS;
 /// A channel record's length over the link (Appendix G; the zone is 2 bytes, decision 333).
 pub const CHANNEL_LEN: usize = 41;
-/// The symbols a channel name may hold besides letters, digits and space (CHAN-31, decision 221): the same set as
-/// ferrite's `ferrite_core::name`, which the radio maps every name to.
-pub const NAME_SYMBOLS: &str = "-./_#+&()'!";
-
-/// A character a channel name may hold (CHAN-31): A-Z, a-z, 0-9, space and [`NAME_SYMBOLS`].
-pub fn name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == ' ' || NAME_SYMBOLS.contains(c)
-}
-
-/// A name for a channel, as the radio would keep it (CHAN-31): each character outside the set becomes '-'.
-pub fn map_name(s: &str) -> String {
-    s.chars().map(|c| if name_char(c) { c } else { '-' }).collect()
-}
+/// The v2 name rule and its helpers, kept here for the existing callers.
+pub use crate::names::{map_name, name_char, NAME_SYMBOLS};
 /// A zone record's length over the link as written (Appendix G).
 pub const ZONE_LEN: usize = 26;
 /// A zone record as read: [`ZONE_LEN`] bytes, then its channel count (u16, read only: CHAN-36).
@@ -283,6 +272,9 @@ pub struct ChanView {
     /// Where the channel is (CHAN-2), read and written apart from the record (LINK-53); left out when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos: Option<Position>,
+    /// CHANUTF: the v3 name-pool pointer read from the radio (kept until the table is rewritten).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_ref: Option<crate::names::NameRef>,
 }
 
 /// A channel's position (CHAN-2, LINK-53) in 1e-7 degree, north and east positive, as the radio holds it. In JSON
@@ -394,9 +386,11 @@ impl ChanView {
             (false, o) if o > 0 => ("+", mhz_text(o as u32)),
             (false, o) => ("-", mhz_text(o.unsigned_abs())),
         };
+        let name_ref = crate::names::NameRef::from_bytes(&c.name);
         ChanView {
             number: c.num + 1,
-            name: String::from_utf8_lossy(c.name()).into_owned(),
+            name: if name_ref.is_some() { String::new() } else { String::from_utf8_lossy(c.name()).into_owned() },
+            name_ref,
             rx: mhz_text(c.rx),
             duplex: duplex.into(),
             offset,
@@ -505,9 +499,15 @@ impl ChanView {
         ChanView { duplex: dir.to_string(), offset: mhz_text(mhz), ..self.clone() }.normal()
     }
 
-    /// The view as the radio would hold it (each field through [`ChanView::channel`] and back), its position kept.
+    /// The view as the radio would hold it (each field through [`ChanView::channel_for_fields`] and back), its
+    /// name and position kept. The name is not mapped here: a UTF-8 name stays as typed until the write plan says
+    /// whether the radio can take it.
     pub fn normal(&self) -> Result<ChanView, String> {
-        Ok(ChanView { pos: self.pos, ..ChanView::of(&self.channel()?) })
+        let c = self.channel_for_fields()?;
+        let mut v = ChanView { pos: self.pos, ..ChanView::of(&c) };
+        v.name = self.name.trim_end().to_string();
+        v.name_ref = self.name_ref;
+        Ok(v)
     }
 
     /// A new channel at `number` (1-4000) on `rx`: the radio's VFO defaults, squelch Global (the slot's level).
@@ -518,14 +518,30 @@ impl ChanView {
     }
 
     /// The channel, or what is wrong with a field ("rx: ..."). The radio's own checks (bands, TX limits) come on
-    /// top, from ferrite's code ([`crate::plan`]).
+    /// top, from ferrite's code ([`crate::plan`]). The name follows the old v2 rule; [`Self::normal`] and
+    /// [`crate::plan::check_channel`] keep a UTF-8 name out of this path.
     pub fn channel(&self) -> Result<Channel, String> {
+        if let Some(r) = self.name_ref {
+            let mut c = self.channel_for_fields()?;
+            c.name = r.to_bytes();
+            return Ok(c);
+        }
+        self.channel_with_name(&self.name)
+    }
+
+    /// The channel with an empty name: the field checks only, for the link's own checks and for normalising a
+    /// UTF-8 name that this `Channel` cannot hold.
+    pub fn channel_for_fields(&self) -> Result<Channel, String> {
+        self.channel_with_name("")
+    }
+
+    fn channel_with_name(&self, name: &str) -> Result<Channel, String> {
         if !(1..=MAX_CHANNELS).contains(&self.number) {
             return Err(format!("number: 1 to {MAX_CHANNELS}"));
         }
-        let name = self.name.trim_end();
-        if name.len() > 16 || !name.chars().all(name_char) {
-            return Err("name: up to 16 letters, digits, spaces and - . / _ # + & ( ) ' !".into());
+        let name = name.trim_end();
+        if let Some(e) = crate::names::validate(name, true) {
+            return Err(e);
         }
         let rx = parse_mhz(&self.rx).ok_or("rx: a frequency in MHz, e.g. 146.52")?;
         let mut g = DEFAULT_CFG;
@@ -858,6 +874,34 @@ mod tests {
         v.name = "Club@1".into();
         assert!(v.channel().unwrap_err().contains("letters, digits"));
         assert_eq!(map_name("Café @1"), "Caf- -1");
+    }
+
+    /// CHANUTF: a UTF-8 name survives normalising and passes the new check, but the write plan says the pool is
+    /// not written by this build yet.
+    #[test]
+    fn utf8_names_are_kept_until_the_pool_is_written() {
+        let mut v = ChanView::of(&sample());
+        v.name = "北京中继".into();
+        assert_eq!(v.normal().unwrap().name, "北京中继");
+        assert!(v.channel().is_err(), "the v2 path still refuses it");
+        assert_eq!(crate::plan::check_channel(&v, 1), None);
+        let set = crate::plan::Set { channels: vec![v], ..Default::default() };
+        let p = match set.parts() {
+            Ok(_) => panic!("a UTF-8 name must wait for the name pool"),
+            Err(p) => p,
+        };
+        assert!(p.error.contains("name pool"), "{p:?}");
+    }
+
+    /// CHANUTF: a v3 pointer is not a name; reading it as text would put `0xF1` bytes in the table.
+    #[test]
+    fn a_v3_name_pointer_is_not_read_as_text() {
+        let mut c = sample();
+        c.name = crate::names::NameRef { off: 32, raw_len: 6, glyphs: 1, flags: 0, crc: 0x1234 }.to_bytes();
+        let rec = channel_record(&c);
+        let (set, bad) = crate::plan::Set::from_records(&[], &[rec]);
+        assert!(set.channels.is_empty());
+        assert!(bad.iter().any(|s| s.contains("UTF-8 name (v3)")), "{bad:?}");
     }
 
     /// The zone record round-trips through ferrite's link: written (the next index creates), read back the same.

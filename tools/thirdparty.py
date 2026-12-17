@@ -25,6 +25,13 @@ BUILDS = [  # (manifest, root package, targets)
 FONTS = [  # (name, use, licence file): the web fonts scripts/fonts.mjs cuts from ferrite's TTFs
     ("JetBrains Mono", "the interface text", "../ferrite/fonts/OFL-JetBrainsMono.txt"),
     ("Barlow Semi Condensed", "the FERRITE wordmark", "../ferrite/fonts/OFL-BarlowSemiCondensed.txt"),
+    ("Noto Sans", "CHANUTF channel-name glyphs (NotoSans-Bold.ttf, v2.008)", "fonts/OFL-notosans.txt"),
+    ("Noto Sans SC", "CHANUTF CJK channel-name glyphs (NotoSansSC-Bold.otf, v2.004)", "fonts/OFL-notosanssc.txt"),
+    ("Noto Sans Arabic", "CHANUTF Arabic channel-name glyphs (NotoSansArabic-Bold.ttf, v2.009)", "fonts/OFL-notosansarabic.txt"),
+    ("Noto Sans Hebrew", "CHANUTF Hebrew channel-name glyphs (NotoSansHebrew-Bold.ttf, v3.000)", "fonts/OFL-notosanshebrew.txt"),
+    ("Noto Sans Thai", "CHANUTF Thai channel-name glyphs (NotoSansThai-Bold.ttf, v2.000)", "fonts/OFL-notosansthai.txt"),
+    ("Noto Sans Devanagari", "CHANUTF Devanagari channel-name glyphs (NotoSansDevanagari-Bold.ttf, v2.002)", "fonts/OFL-notosansdevanagari.txt"),
+    ("Noto Emoji", "CHANUTF emoji channel-name glyphs (NotoEmoji-VF.ttf, v3.002, Unicode 18.0)", "fonts/OFL-notoemoji.txt"),
 ]
 MIT_TEXT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the

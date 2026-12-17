@@ -88,11 +88,20 @@ export type Protocol = {
   msg: Record<"HELLO" | "INFO" | "AUTH" | "READ" | "WRITE" | "DELETE" | "BEGIN" | "END" | "SLOT" | "BAUD" | "REBOOT" | "KEY" | "CMD" | "MORE" | "UI" | "READ_MANY" | "WRITE_MANY" | "USED" | "LOG_READ" | "SUBSCRIBE" | "EVENT" | "HEARD" | "MSGS" | "MSG_SEND" | "MSG_STOP" | "MSG_DELETE" | "MSG_READ" | "AUDIO" | "AUDIO_DATA" | "DATA_READ" | "DATA_WRITE" | "CLOCK" | "STATE" | "TUNE" | "BEACON" | "SSB_WRITE", number>;
   /** LINK-59: `DATA_READ`'s ops and its most bytes, and the erase unit. */
   data: { READ: number; CRC: number; READ_MAX: number; SECTOR: number };
-  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "PAGER_NAME" | "FTX_QSO" | "FT8_CFG", number>;
+  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "PAGER_NAME" | "FTX_QSO" | "FT8_CFG" | "NAME_POOL" | "FONT_PACK" | "NAME_MARK", number>;
   /** The link protocol this Console speaks (decision 385: 1 until Ferrite 0.9; a radio on another is only updated). */
   protocol: number;
   /** LINK-35.2: HELLO's capability bits (only what differs by build or session). */
-  caps: Record<"LZ" | "AUDIO" | "LINE_CMDS", number>;
+  caps: Record<"LZ" | "AUDIO" | "LINE_CMDS" | "CHAN_UTF8", number>;
+  /** CHANUTF: the channel-name limits the core and the radio share. */
+  name: {
+    rawMax: number;
+    glyphsMax: number;
+    chunk: number;
+    pool: { start: number; len: number };
+    fonts: { start: number; len: number };
+    mark: { start: number; len: number };
+  };
   /** What the radio holds (layout 3, decision 333): 4,000 channels, 512 zones, 256 channels a zone, 1,016 contacts,
    *  2,032 waypoints. */
   limits: { channels: number; zones: number; zoneCap: number; contacts: number; waypoints: number; sats: number };
@@ -173,6 +182,8 @@ export type Channel = {
   keep: number;
   /** CHAN-2, LINK-53: where the channel is, [lat, lon] in degrees (1e-7 at most); absent when it has none. */
   pos?: [number, number];
+  /** CHANUTF: the v3 name-pool pointer read from the radio; absent for an inline name. */
+  name_ref?: { off: number; rawLen: number; glyphs: number; flags: number; crc: number };
 };
 export type Zone = {
   number: number;
@@ -205,7 +216,7 @@ export type Choices = {
 export type Field = { field: string; from: string; to: string };
 export type Change = { what: "zone" | "channel" | "preset"; number: number; kind: "added" | "changed" | "deleted"; name: string; fields: Field[] };
 export type Problem = { what: string; number: number; error: string };
-export type PlanOp = { kind: "write" | "delete"; what: "zone" | "channel" | "preset" | "settings" | "aprs"; number: number; msg: number; payloads: number[][] };
+export type PlanOp = { kind: "write" | "delete"; what: "zone" | "channel" | "preset" | "settings" | "aprs" | "name"; number: number; msg: number; payloads: number[][] };
 /** `positions`: the channels whose position changes (LINK-53), sent after the ops to a radio that can store them. */
 /** A channel's number changing (console#55, #104). */
 export type Move = { from: number; to: number };
@@ -215,8 +226,24 @@ export type ChirpImport = { channels: Channel[]; notes: string[]; skipped: numbe
 
 const js = JSON.stringify;
 export const channelChoices = (): Choices => JSON.parse(wasm.channel_choices());
-export const decodeSet = (zones: Uint8Array[], channels: Uint8Array[]): { set: ChannelSet; bad: string[] } =>
-  JSON.parse(wasm.decode_set(js(zones.map((z) => [...z])), js(channels.map((c) => [...c]))));
+export const decodeSet = (zones: Uint8Array[], channels: Uint8Array[], pool?: Uint8Array): { set: ChannelSet; bad: string[] } =>
+  JSON.parse(
+    pool
+      ? wasm.decode_set_pool(js(zones.map((z) => [...z])), js(channels.map((c) => [...c])), pool)
+      : wasm.decode_set(js(zones.map((z) => [...z])), js(channels.map((c) => [...c]))),
+  );
+/** CHANUTF: loads the seven name fonts (in core/src/shape.rs FILES order) into the wasm core. */
+export const setNameFont = (index: number, bytes: Uint8Array) => wasm.set_name_font(index, bytes);
+export const finishNameFonts = () => wasm.finish_name_fonts();
+export const NAME_FONT_FILES = [
+  "NotoSans-Bold.ttf",
+  "NotoSansSC-Bold.otf",
+  "NotoSansArabic-Bold.ttf",
+  "NotoSansHebrew-Bold.ttf",
+  "NotoSansThai-Bold.ttf",
+  "NotoSansDevanagari-Bold.ttf",
+  "NotoEmoji-VF.ttf",
+] as const;
 export const normalizeChannel = (c: Channel): Channel => JSON.parse(wasm.normalize_channel(js(c)));
 /** The TX frequency and the repeater shift as shown (shift "" for simplex or a TX more than 10 MHz away). */
 export const channelTx = (c: Channel): { tx: string; shift: string } => JSON.parse(wasm.channel_tx(js(c)));

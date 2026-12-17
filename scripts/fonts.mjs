@@ -6,7 +6,7 @@
 // and index.html, so a new arrow or symbol in the UI comes along by itself); Ferrite Mono Tight (frequency digits)
 // and Barlow (the wordmark) keep printable ASCII, as the radio's own fonts do (ferrite tools/fontgen.py).
 // subset-font (harfbuzz in wasm, pinned in package.json) needs nothing outside node_modules.
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import subsetFont from "subset-font";
@@ -44,4 +44,13 @@ mkdirSync(out, { recursive: true });
 for (const [name, chars, opts] of faces) {
   const woff2 = await subsetFont(readFileSync(join(fonts, `${name}.ttf`)), chars, { targetFormat: "woff2", ...opts });
   writeFileSync(join(out, `${name}.woff2`), woff2);
+}
+
+// CHANUTF: the Noto naming fonts the core shapes and rasterises with, copied to public/fonts/ for the page to fetch.
+const notoSrc = join(root, "fonts");
+const notoOut = join(root, "public", "fonts");
+rmSync(notoOut, { recursive: true, force: true });
+mkdirSync(notoOut, { recursive: true });
+for (const f of readdirSync(notoSrc)) {
+  if (/\.(ttf|otf)$/i.test(f)) copyFileSync(join(notoSrc, f), join(notoOut, f));
 }

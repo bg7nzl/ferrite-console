@@ -2,9 +2,45 @@
 
 use ferrite_console_core::{
     airlines, answers, aprs, aprs_settings, arrange, channels, chirp, demo, ffw, firmware, install, keys, library, lists,
-    liveview, log, migrate, plan, records, sats, session, settings, signature, timing, ui, uid, wmm, zonecap,
+    liveview, log, migrate, plan, records, sats, session, settings, shape, signature, timing, ui, uid, wmm, zonecap,
 };
+use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
+
+thread_local! {
+    static NAME_FONTS: RefCell<Option<shape::FontBook>> = const { RefCell::new(None) };
+    static NAME_FONT_PARTS: RefCell<Vec<Option<Vec<u8>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// CHANUTF: one of the seven naming fonts, in `shape::FILES` order, loaded by the page.
+#[wasm_bindgen]
+pub fn set_name_font(index: usize, bytes: &[u8]) -> Result<(), JsError> {
+    if index >= shape::FILES.len() {
+        return Err(JsError::new("name font index out of range"));
+    }
+    NAME_FONT_PARTS.with(|p| {
+        let mut v = p.borrow_mut();
+        v.resize_with(shape::FILES.len(), || None);
+        v[index] = Some(bytes.to_vec());
+    });
+    Ok(())
+}
+
+/// CHANUTF: validates the seven fonts loaded by [`set_name_font`] and keeps them for name shaping.
+#[wasm_bindgen]
+pub fn finish_name_fonts() -> Result<(), JsError> {
+    let faces = NAME_FONT_PARTS.with(|p| {
+        let mut v = p.borrow_mut();
+        let faces: Result<Vec<_>, _> = shape::FILES.iter().enumerate().map(|(i, (name, variable))| {
+            let bytes = v.get_mut(i).and_then(|b| b.take()).ok_or_else(|| format!("name font {name} is not loaded"))?;
+            Ok(shape::FontFace { name: (*name).into(), bytes, variable: *variable })
+        }).collect();
+        faces
+    }).map_err(|e: String| JsError::new(&e))?;
+    let book = shape::FontBook::from_faces(faces).map_err(|e| JsError::new(&e))?;
+    NAME_FONTS.with(|f| *f.borrow_mut() = Some(book));
+    Ok(())
+}
 
 fn json<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_else(|_| "null".into())
@@ -117,11 +153,19 @@ pub fn protocol() -> String {
         "what": { "SETTINGS": what::SETTINGS, "CHANNEL": what::CHANNEL, "ZONE": what::ZONE, "PRESET": what::PRESET, "APRS": what::APRS, "POSITION": what::POSITION,
                   "QUICK": what::QUICK, "WAYPOINT": what::WAYPOINT, "DTMF": what::DTMF, "PRESET_SKIPS": what::PRESET_SKIPS,
                   "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN, "PAGER_NAME": what::PAGER_NAME,
-                  "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG },
+                  "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG,
+                  "NAME_POOL": ferrite_console_core::names::WHAT_NAME_POOL, "FONT_PACK": ferrite_console_core::names::WHAT_FONT_PACK,
+                  "NAME_MARK": ferrite_console_core::names::WHAT_NAME_MARK },
         "limits": { "channels": channels::MAX_CHANNELS, "zones": ferrite_console_core::radioside::MAX_ZONES, "zoneCap": channels::ZONE_CAP,
                     "contacts": lists::CONTACT_MAX, "waypoints": lists::WAYPOINT_MAX, "sats": sats::MAX },
         "protocol": ferrite_console_core::link::PROTOCOL,
-        "caps": { "LZ": ferrite_console_core::link::caps::LZ, "AUDIO": ferrite_console_core::link::caps::AUDIO, "LINE_CMDS": ferrite_console_core::link::caps::LINE_CMDS },
+        "caps": { "LZ": ferrite_console_core::link::caps::LZ, "AUDIO": ferrite_console_core::link::caps::AUDIO, "LINE_CMDS": ferrite_console_core::link::caps::LINE_CMDS,
+                  "CHAN_UTF8": ferrite_console_core::names::CAP_CHAN_UTF8 },
+        "name": { "rawMax": ferrite_console_core::names::NAME_RAW_MAX, "glyphsMax": ferrite_console_core::names::NAME_GLYPHS_MAX,
+                  "chunk": ferrite_console_core::names::NAME_CHUNK,
+                  "pool": { "start": ferrite_console_core::layout::NAME_POOL.start, "len": ferrite_console_core::layout::NAME_POOL.len() },
+                  "fonts": { "start": ferrite_console_core::layout::FONTS.start, "len": ferrite_console_core::layout::FONTS.len() },
+                  "mark": { "start": ferrite_console_core::layout::NAME_MARK.start, "len": ferrite_console_core::layout::NAME_MARK.len() } },
         "waypointAdd": lists::WAYPOINT_ADD,
         "satAll": ferrite_console_core::link::ADD,
         "event": { "SUB_HEARD": event::SUB_HEARD, "SUB_MSGS": event::SUB_MSGS, "SUB_UI": event::SUB_UI, "SUB_LOG": event::SUB_LOG, "SUB_STATE": event::SUB_STATE, "STATE": event::STATE, "LOG": event::LOG, "HEARD": event::HEARD,
@@ -254,6 +298,15 @@ pub fn decode_set(zones: &str, channels: &str) -> Result<String, JsError> {
     let z: Vec<Vec<u8>> = from_json(zones, "zones")?;
     let c: Vec<Vec<u8>> = from_json(channels, "channels")?;
     let (set, bad) = plan::Set::from_records(&z, &c);
+    Ok(serde_json::json!({ "set": set, "bad": bad }).to_string())
+}
+
+/// CHANUTF: like [`decode_set`], resolving v3 name-pool pointers through the raw `NAME_POOL` bytes.
+#[wasm_bindgen]
+pub fn decode_set_pool(zones: &str, channels: &str, pool: &[u8]) -> Result<String, JsError> {
+    let z: Vec<Vec<u8>> = from_json(zones, "zones")?;
+    let c: Vec<Vec<u8>> = from_json(channels, "channels")?;
+    let (set, bad) = plan::Set::from_records_with_pool(&z, &c, Some(pool));
     Ok(serde_json::json!({ "set": set, "bad": bad }).to_string())
 }
 
@@ -465,7 +518,11 @@ pub fn new_zone(number: u16, name: &str) -> String {
 pub fn write_plan(base: &str, want: &str) -> Result<String, JsError> {
     let b: plan::Set = from_json(base, "base")?;
     let w: plan::Set = from_json(want, "table")?;
-    Ok(json(&plan::plan(&b, &w)))
+    let p = NAME_FONTS.with(|f| {
+        let f = f.borrow();
+        plan::plan_with_names(&b, &w, f.as_ref())
+    });
+    Ok(json(&p))
 }
 
 /// The set as a backup file's text. `radio` is JSON `{firmware, callsign, uid, ...}`.

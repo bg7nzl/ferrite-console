@@ -9,6 +9,7 @@ use crate::channels::{
 };
 use crate::radioside::{RadioSide, MAX_ZONES};
 use crate::records::{begin_payload, delete_payload, write_payloads};
+use crate::shape::{FontBook, Shaper};
 use ferrite_app::chan::{Channel, ChannelStore, Name, NO_ZONE};
 use ferrite_app::data::ZoneCfg;
 use ferrite_core::link::{msg, what};
@@ -29,7 +30,14 @@ impl Set {
     /// The set from records as read (zone records in index order; channel records in any order). Records that
     /// don't parse are left out and named.
     pub fn from_records(zones: &[Vec<u8>], channels: &[Vec<u8>]) -> (Set, Vec<String>) {
+        Self::from_records_with_pool(zones, channels, None)
+    }
+
+    /// The set from records, resolving v3 name-pool pointers through `pool` (the raw `NAME_POOL` region read from
+    /// the radio). Without `pool` (or with a bad `FNP1` header), a v3 channel is named as unread and left out.
+    pub fn from_records_with_pool(zones: &[Vec<u8>], channels: &[Vec<u8>], pool: Option<&[u8]>) -> (Set, Vec<String>) {
         let mut bad = Vec::new();
+        let pool = pool.filter(|p| crate::namepool::verify(p).is_ok());
         let mut set = Set::default();
         for (i, r) in zones.iter().enumerate() {
             match zone_from_record(r) {
@@ -39,7 +47,30 @@ impl Set {
         }
         for r in channels {
             match channel_from_record(r) {
-                Some(c) => set.channels.push(ChanView::of(&c)),
+                Some(c) => {
+                    if let Some(aref) = crate::names::NameRef::from_bytes(&c.name) {
+                        let found = pool.and_then(|p| {
+                            let (cap, _) = crate::namepool::verify(p).ok()?;
+                            if aref.off >= cap {
+                                return None;
+                            }
+                            // The region on the radio is the full capacity; tests may pass only the used bytes.
+                            let n = (cap as usize).min(p.len());
+                            crate::namepool::read_record(p.get(..n)?, &aref)
+                        });
+                        match found {
+                            Some(n) => {
+                                let mut v = ChanView::of(&c);
+                                v.name = n.raw;
+                                v.name_ref = Some(aref);
+                                set.channels.push(v);
+                            }
+                            None => bad.push(format!("channel {}: its UTF-8 name (v3) is not in the name pool", c.num + 1)),
+                        }
+                    } else {
+                        set.channels.push(ChanView::of(&c));
+                    }
+                }
                 None => bad.push(format!("a channel record of {} bytes didn't parse", r.len())),
             }
         }
@@ -47,7 +78,8 @@ impl Set {
         (set, bad)
     }
 
-    /// The radio's types: zones and channels, or the first field that doesn't parse.
+    /// The radio's types: zones and channels, or the first field that doesn't parse. A UTF-8 name needs its v3
+    /// pointer assigned first (the write plan does it with the font pack).
     pub fn parts(&self) -> Result<Parts, Problem> {
         let zones = self
             .zones
@@ -57,7 +89,15 @@ impl Set {
         let chans = self
             .channels
             .iter()
-            .map(|c| c.channel().map_err(|e| Problem::channel(c.number, e)))
+            .map(|c| {
+                if crate::names::needs_pool(c.name.trim_end()) && c.name_ref.is_none() {
+                    return Err(Problem::channel(
+                        c.number,
+                        "name: UTF-8 names need the name pool (not built for this write)".into(),
+                    ));
+                }
+                c.channel().map_err(|e| Problem::channel(c.number, e))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         Ok((zones, chans))
     }
@@ -147,16 +187,87 @@ fn fields<T: Serialize>(a: &T, b: &T) -> Vec<Field> {
         Some(v) => v.to_string(),
     };
     a.keys()
-        .filter(|k| a.get(*k) != b.get(*k))
+        .filter(|k| *k != "name_ref" && a.get(*k) != b.get(*k))
         .map(|k| Field { field: k.clone(), from: text(a.get(k)), to: text(b.get(k)) })
         .collect()
 }
 
-/// The plan that turns `base` (what the radio holds) into `want` (the table). Zones are written first (a new one
-/// is the next index), then channels deleted and written, then zones past the new count deleted, last first
-/// (their channels have moved by then). The whole plan is run through ferrite's link session first: its refusals
-/// are the plan's problems, and a plan with problems must not be sent.
+/// The name pool and glyph pack a write's names need (CHANUTF).
+#[derive(Clone, Debug, Default)]
+pub struct NamePlan {
+    pub pool: Option<Vec<u8>>,
+    pub font_pack: Option<Vec<u8>>,
+    pub generation: u16,
+}
+
+/// Shapes every pooled name in `channels` and assigns its v3 pointer. Pure CHAN-31 names need no font pack; a
+/// non-CHAN-31 name needs the loaded fonts.
+fn assign_names(channels: &mut [ChanView], book: Option<&FontBook>, generation: u16) -> Result<NamePlan, Problem> {
+    let mut shaper = book.map(Shaper::new);
+    let mut pool: Vec<crate::namepool::PoolName> = Vec::new();
+    let mut at: Vec<(usize, usize)> = Vec::new();
+    for (i, c) in channels.iter_mut().enumerate() {
+        let raw = c.name.trim_end().to_string();
+        c.name = raw.clone();
+        if let Some(e) = crate::names::validate(&raw, false) {
+            return Err(Problem::channel(c.number, e));
+        }
+        if !crate::names::needs_pool(&raw) {
+            c.name_ref = None;
+            continue;
+        }
+        let shaped = if raw.chars().all(crate::names::name_char) {
+            crate::shape::ShapedName { glyphs: crate::names::builtin_glyphs(&raw).map_err(|e| Problem::channel(c.number, e))?, rtl: false }
+        } else {
+            let s = shaper.as_mut().ok_or_else(|| Problem::channel(c.number, "name: the fonts are not loaded".into()))?;
+            s.shape_name(&raw).map_err(|e| Problem::channel(c.number, e))?
+        };
+        pool.push(crate::namepool::PoolName { raw, glyphs: shaped.glyphs, rtl: shaped.rtl });
+        at.push((i, pool.len() - 1));
+    }
+    if pool.is_empty() {
+        return Ok(NamePlan { pool: None, font_pack: None, generation });
+    }
+    let cap = ferrite_core::layout::NAME_POOL.len() as u32;
+    let built = crate::namepool::build(&pool, cap, generation)
+        .map_err(|e| Problem { what: "name".into(), number: 0, error: e })?;
+    for (ci, ri) in at {
+        channels[ci].name_ref = Some(built.refs[ri]);
+    }
+    let font_pack = match shaper {
+        Some(s) if !s.pack.is_empty() => Some(s.pack.build().map_err(|e| Problem { what: "name".into(), number: 0, error: e })?),
+        _ => None,
+    };
+    Ok(NamePlan { pool: Some(built.bytes), font_pack, generation })
+}
+
+/// The plan that turns `base` (what the radio holds) into `want` (the table), with inline names only.
 pub fn plan(base: &Set, want: &Set) -> Plan {
+    plan_with_names(base, want, None)
+}
+
+/// The plan with UTF-8 names: shapes `want`'s pooled names with `book`, builds the name pool and glyph pack, and
+/// puts the name-pool writes before the channel writes and the mark clear after them.
+pub fn plan_with_names(base: &Set, want: &Set, book: Option<&FontBook>) -> Plan {
+    let mut w = want.clone();
+    let np = match assign_names(&mut w.channels, book, 1) {
+        Ok(np) => np,
+        Err(p) => {
+            return Plan {
+                changes: Vec::new(),
+                begin: begin_payload(0),
+                ops: Vec::new(),
+                problems: vec![p],
+                positions: Vec::new(),
+                moves: Vec::new(),
+            }
+        }
+    };
+    plan_inner(base, &w, np)
+}
+
+/// The plan body; `want` already has its name pointers assigned.
+fn plan_inner(base: &Set, want: &Set, np: NamePlan) -> Plan {
     let mut problems = Vec::new();
     let mut changes = Vec::new();
     let mut ops = Vec::new();
@@ -261,8 +372,13 @@ pub fn plan(base: &Set, want: &Set) -> Plan {
             }
             continue;
         }
-        let mut fs = was.map_or_else(Vec::new, |(oc, _)| {
-            let (a, b) = (ChanView::of(oc), ChanView::of(c));
+        let mut fs = was.map_or_else(Vec::new, |(oc, ov)| {
+            let (mut a, mut b) = (ChanView::of(oc), ChanView::of(c));
+            // The record's 16-byte name field is a pool pointer for v3; compare the names the table shows.
+            a.name = ov.name.trim_end().to_string();
+            b.name = v.name.trim_end().to_string();
+            a.name_ref = ov.name_ref;
+            b.name_ref = v.name_ref;
             let mut fs = fields(&a, &b);
             // Shown as Console shows it: one TX field, not the stored duplex and offset.
             if fs.iter().any(|f| f.field == "duplex" || f.field == "offset") {
@@ -309,6 +425,48 @@ pub fn plan(base: &Set, want: &Set) -> Plan {
             number: v.number,
             msg: msg::DELETE,
             payloads: vec![delete_payload(what::ZONE, i as u16)],
+        });
+    }
+
+    // CHANUTF: set the mark, write the glyph pack and the name pool, then the channel pointers, then clear the mark.
+    if let Some(pool) = &np.pool {
+        let mut pre = Vec::new();
+        let mark = crate::namepool::mark(np.generation);
+        pre.push(Op {
+            kind: "write",
+            what: "name",
+            number: 0,
+            msg: msg::WRITE,
+            payloads: write_payloads(what::NAME_MARK, 0, &mark),
+        });
+        if let Some(pack) = &np.font_pack {
+            for (i, chunk) in pack.chunks(ferrite_core::name::NAME_CHUNK).enumerate() {
+                pre.push(Op {
+                    kind: "write",
+                    what: "name",
+                    number: i as u16 + 1,
+                    msg: msg::WRITE,
+                    payloads: write_payloads(what::FONT_PACK, i as u16, chunk),
+                });
+            }
+        }
+        for (i, chunk) in pool.chunks(ferrite_core::name::NAME_CHUNK).enumerate() {
+            pre.push(Op {
+                kind: "write",
+                what: "name",
+                number: i as u16 + 1,
+                msg: msg::WRITE,
+                payloads: write_payloads(what::NAME_POOL, i as u16, chunk),
+            });
+        }
+        pre.append(&mut ops);
+        ops = pre;
+        ops.push(Op {
+            kind: "write",
+            what: "name",
+            number: 0,
+            msg: msg::WRITE,
+            payloads: write_payloads(what::NAME_MARK, 0, &[0u8; 16]),
         });
     }
 
@@ -384,7 +542,13 @@ fn pos_text(p: Option<Position>) -> String {
 /// A one-part channel or zone `WRITE` payload (what, index, offset 0, total, record) as a one-record `WRITE_MANY`
 /// body (what, then index, length, record).
 pub(crate) fn many_body(m: u8, p: &[u8]) -> Option<Vec<u8>> {
-    if m != msg::WRITE || p.len() < 7 || !(p[0] == what::CHANNEL || p[0] == what::ZONE) {
+    if m != msg::WRITE
+        || p.len() < 7
+        || !(p[0] == what::CHANNEL
+            || p[0] == what::ZONE
+            || p[0] == crate::names::WHAT_NAME_POOL
+            || p[0] == crate::names::WHAT_FONT_PACK)
+    {
         return None;
     }
     let total = u16::from_le_bytes([p[5], p[6]]) as usize;
@@ -447,7 +611,12 @@ fn dry_run(base: &Parts, ops: &[Op], want: &Parts) -> Vec<Problem> {
 /// One channel's problem, checked as the radio would (its fields, then ferrite's own link checks with `zones`
 /// zones), or None. For the table, as a row is edited.
 pub fn check_channel(v: &ChanView, zones: u16) -> Option<String> {
-    let c = match v.channel() {
+    if let Some(e) = crate::names::validate(&v.name, false) {
+        return Some(e);
+    }
+    // The name is checked above; the link's own check gets an empty one so a UTF-8 name does not fail the old
+    // v2 rule before the write plan has decided whether the radio can take it.
+    let c = match v.channel_for_fields() {
         Ok(c) => c,
         Err(e) => return Some(e),
     };
@@ -519,9 +688,28 @@ pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
 }
 
-/// The set as a backup file (pretty JSON).
+/// The set as a backup file (pretty JSON). A UTF-8 name without a pool pointer is kept in `name` only (the record
+/// carries an empty inline name); restore reads `name` back.
 pub fn backup(set: &Set, saved: &str, radio: BTreeMap<String, String>) -> Result<String, Problem> {
-    let (zones, chans) = set.parts()?;
+    let zones = set
+        .zones
+        .iter()
+        .map(|z| z.zone().map_err(|e| Problem::zone(z.number, e)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut channels = Vec::with_capacity(set.channels.len());
+    for v in &set.channels {
+        let c = if crate::names::needs_pool(v.name.trim_end()) && v.name_ref.is_none() {
+            v.channel_for_fields().map_err(|e| Problem::channel(v.number, e))?
+        } else {
+            v.channel().map_err(|e| Problem::channel(v.number, e))?
+        };
+        channels.push(BackupRecord {
+            number: v.number,
+            name: v.name.clone(),
+            record: hex(&channel_record(&c)),
+            pos: v.pos,
+        });
+    }
     let b = Backup {
         format: BACKUP_FORMAT.into(),
         version: BACKUP_VERSION,
@@ -537,16 +725,7 @@ pub fn backup(set: &Set, saved: &str, radio: BTreeMap<String, String>) -> Result
                 pos: None,
             })
             .collect(),
-        channels: chans
-            .iter()
-            .zip(&set.channels)
-            .map(|(c, v)| BackupRecord {
-                number: v.number,
-                name: v.name.clone(),
-                record: hex(&channel_record(c)),
-                pos: v.pos,
-            })
-            .collect(),
+        channels,
     };
     Ok(serde_json::to_string_pretty(&b).unwrap_or_default())
 }
@@ -574,10 +753,20 @@ pub fn restore(text: &str) -> Result<(Set, Backup), String> {
     if b.version == 1 {
         cr = cr.iter().map(|r| widen_v1_channel(r)).collect();
     }
-    let (mut set, bad) = Set::from_records(&zr, &cr);
-    if let Some(e) = bad.first() {
-        return Err(e.clone());
+    let mut set = Set::default();
+    for (i, z) in zr.iter().enumerate() {
+        let (n, c) = zone_from_record(z).ok_or_else(|| format!("zone {}: a record of {} bytes didn't parse", i + 1, z.len()))?;
+        set.zones.push(ZoneView::of(i as u16, n.as_bytes(), &c));
     }
+    for (r, br) in cr.iter().zip(&b.channels) {
+        let c = channel_from_record(r).ok_or_else(|| format!("channel {}: a record of {} bytes didn't parse", br.number, r.len()))?;
+        let mut v = ChanView::of(&c);
+        // The backup's own name is the authoritative text (a v3 pointer's pool wasn't in the file).
+        v.name = br.name.clone();
+        v.name_ref = None;
+        set.channels.push(v);
+    }
+    set.channels.sort_by_key(|c| c.number);
     // Positions (LINK-53) beside the records, by number; a file from before them has none.
     let pos: BTreeMap<u16, Position> = b.channels.iter().filter_map(|c| Some((c.number, c.pos?))).collect();
     for c in &mut set.channels {
@@ -642,6 +831,114 @@ mod tests {
         assert_eq!(ch.kind, "changed");
         let f: Vec<_> = ch.fields.iter().map(|f| (f.field.as_str(), f.from.as_str(), f.to.as_str())).collect();
         assert_eq!(f, [("name", "North hill", "North hill rpt"), ("power", "Low", "High")]);
+    }
+
+    /// CHANUTF: a UTF-8 name builds the pool and glyph pack, writes the mark first and clears it last, and its
+    /// channel record points into the pool.
+    #[test]
+    fn utf8_names_build_pool_and_pack() {
+        let b = base();
+        let mut w = b.clone();
+        w.channels[0].name = "北京中继".into();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts");
+        let book = crate::shape::FontBook::from_dir(&dir).expect("console/fonts");
+        let p = plan_with_names(&b, &w, Some(&book));
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(p.ops[0].payloads[0][0], crate::names::WHAT_NAME_MARK, "mark first");
+        assert_eq!(p.ops.last().unwrap().payloads[0][0], crate::names::WHAT_NAME_MARK, "mark clear last");
+        assert!(p.ops.iter().any(|o| o.payloads.iter().any(|pl| pl.first() == Some(&crate::names::WHAT_NAME_POOL))));
+        assert!(p.ops.iter().any(|o| o.payloads.iter().any(|pl| pl.first() == Some(&crate::names::WHAT_FONT_PACK))));
+        let rec = p
+            .ops
+            .iter()
+            .filter_map(|o| o.payloads.first())
+            .find(|pl| pl.first() == Some(&what::CHANNEL))
+            .expect("channel write");
+        assert_eq!(rec[7 + 8], crate::names::NAME_REF_TAG, "the channel record points into the pool");
+        let ch = p.changes.iter().find(|c| c.number == 1).expect("name change");
+        assert_eq!(ch.name, "北京中继");
+    }
+
+    /// CHANUTF: a set read back from a v3 record (name from the pool, pointer kept), then a name edit: the plan
+    /// writes the mark, then glyphs, then the pool, then the channel pointer, then clears the mark; the diff shows
+    /// the UTF-8 names, not the pointer bytes.
+    #[test]
+    fn utf8_read_back_then_edit_rebuilds_pool_in_order() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts");
+        let book = crate::shape::FontBook::from_dir(&dir).expect("console/fonts");
+        let mut s = Set { zones: Vec::new(), channels: vec![ChanView::new(1, 14_652_000)] };
+        s.channels[0].name = "北京中继".into();
+        let mut built = s.channels.clone();
+        let np = assign_names(&mut built, Some(&book), 1).expect("assign names");
+        let pool = np.pool.expect("pool");
+        let records = vec![channel_record(&built[0].channel().expect("v3 channel"))];
+        let (read, bad) = Set::from_records_with_pool(&[], &records, Some(&pool));
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(read.channels[0].name, "北京中继");
+        assert!(read.channels[0].name_ref.is_some(), "the pointer is kept");
+
+        let mut want = read.clone();
+        want.channels[0].name = "上海".into();
+        want.channels[0].name_ref = None; // what the table edit does
+        let p = plan_with_names(&read, &want, Some(&book));
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        let whats: Vec<u8> = p.ops.iter().map(|o| o.payloads[0][0]).collect();
+        assert_eq!(whats.first(), Some(&crate::names::WHAT_NAME_MARK), "mark first");
+        assert_eq!(whats.last(), Some(&crate::names::WHAT_NAME_MARK), "mark clear last");
+        let first_mark = &p.ops[0].payloads[0][7..];
+        assert_eq!(&first_mark[0..4], b"FNM1");
+        assert_eq!(p.ops.last().unwrap().payloads[0][7..], [0u8; 16]);
+        let font_at = whats.iter().position(|&w| w == crate::names::WHAT_FONT_PACK).expect("font pack");
+        let pool_at = whats.iter().position(|&w| w == crate::names::WHAT_NAME_POOL).expect("name pool");
+        let chan_at = whats.iter().position(|&w| w == what::CHANNEL).expect("channel write");
+        assert!(0 < font_at && font_at < pool_at && pool_at < chan_at, "order: {whats:?}");
+        let rec = &p.ops[chan_at].payloads[0];
+        assert_eq!(rec[7 + 8], crate::names::NAME_REF_TAG, "the channel record points into the pool");
+        let ch = p.changes.iter().find(|c| c.number == 1).expect("change");
+        let name_field = ch.fields.iter().find(|f| f.field == "name").expect("name field");
+        assert_eq!((name_field.from.as_str(), name_field.to.as_str()), ("北京中继", "上海"));
+        assert!(ch.fields.iter().all(|f| f.field != "name_ref"), "internal pointer out of the diff: {:?}", ch.fields);
+    }
+
+    /// CHANUTF: a long pure English name uses the pool for its raw bytes and built-in glyphs, with no font pack
+    /// and no Noto fonts needed.
+    #[test]
+    fn long_english_name_uses_pool_without_a_font_pack() {
+        let mut chans = vec![ChanView::new(1, 14_652_000)];
+        chans[0].name = "A very long English name".into();
+        let np = assign_names(&mut chans, None, 1).expect("built-in glyphs");
+        assert!(np.pool.is_some());
+        assert!(np.font_pack.is_none());
+        assert!(chans[0].name_ref.is_some());
+    }
+
+    /// CHANUTF-9: editing a non-name field leaves a v3 pointer and its pool record untouched (same pointer).
+    #[test]
+    fn non_name_edit_keeps_v3_pointer() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts");
+        let book = crate::shape::FontBook::from_dir(&dir).expect("console/fonts");
+        let mut s = Set { zones: Vec::new(), channels: vec![ChanView::new(1, 14_652_000)] };
+        s.channels[0].name = "北京中继".into();
+        let mut built = s.channels.clone();
+        let np = assign_names(&mut built, Some(&book), 1).expect("assign names");
+        let pool = np.pool.expect("pool");
+        let records = vec![channel_record(&built[0].channel().expect("v3 channel"))];
+        let (read, bad) = Set::from_records_with_pool(&[], &records, Some(&pool));
+        assert!(bad.is_empty(), "{bad:?}");
+        let old_ref = read.channels[0].name_ref.expect("pointer");
+        let mut want = read.clone();
+        want.channels[0].power = "High".into();
+        let p = plan_with_names(&read, &want, Some(&book));
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        let chan_write = p
+            .ops
+            .iter()
+            .find(|o| o.payloads[0][0] == what::CHANNEL)
+            .expect("channel write");
+        let rec = &chan_write.payloads[0];
+        assert_eq!(&rec[7 + 8..7 + 24], &old_ref.to_bytes(), "the v3 pointer is unchanged");
+        let ch = p.changes.iter().find(|c| c.number == 1).expect("change");
+        assert_eq!(ch.fields.iter().map(|f| f.field.as_str()).collect::<Vec<_>>(), ["power"]);
     }
 
     /// LINK-53: a position set, moved or cleared is a change of its own (the `position` field; no record op when
@@ -731,6 +1028,20 @@ mod tests {
         assert_eq!(file.radio["firmware"], "0.1.0");
         assert!(restore("{}").is_err());
         assert!(restore(&text.replace(BACKUP_FORMAT, "other")).is_err());
+    }
+
+    /// CHANUTF: a backup keeps a UTF-8 name (the record carries no inline name when it needs the pool); restore
+    /// reads the text back without a stale pointer.
+    #[test]
+    fn backup_keeps_utf8_names() {
+        let mut s = base();
+        s.channels[0].name = "北京中继".into();
+        s.channels[0].name_ref = None;
+        let text = backup(&s, "2026-12-17T00:00:00Z", BTreeMap::new()).unwrap();
+        assert!(text.contains("北京中继"));
+        let (back, _) = restore(&text).unwrap();
+        assert_eq!(back.channels[0].name, "北京中继");
+        assert!(back.channels[0].name_ref.is_none());
     }
 
     fn zoned(zones: &[&str], members: impl IntoIterator<Item = (u16, Option<u16>)>) -> Set {

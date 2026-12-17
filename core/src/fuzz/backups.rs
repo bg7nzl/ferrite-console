@@ -98,7 +98,7 @@ fn channel_backup_mutated() {
                     let p = plan::plan(&Set::default(), &set);
                     if p.problems.is_empty() {
                         for c in &set.channels {
-                            assert!(c.channel().is_ok(), "{c:?}");
+                            assert!(c.channel_for_fields().is_ok(), "{c:?}");
                         }
                     }
                 }

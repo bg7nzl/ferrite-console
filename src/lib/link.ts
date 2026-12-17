@@ -527,6 +527,17 @@ export class Link {
     return r;
   }
 
+  /** CHANUTF: a whole region over DATA_READ, `P.data.READ_MAX` bytes at a time (the name pool). */
+  async dataReadAll(addr: number, len: number): Promise<Uint8Array> {
+    const out = new Uint8Array(len);
+    const step = Math.max(1, P.data.READ_MAX);
+    for (let off = 0; off < len; off += step) {
+      const n = Math.min(step, len - off);
+      out.set(await this.dataRead(addr + off, n), off);
+    }
+    return out;
+  }
+
   /** LINK-59: the CRC-32 of `len` bytes at `addr`. */
   async dataCrc(addr: number, len: number): Promise<number> {
     const p = new Uint8Array(9);
@@ -1230,7 +1241,13 @@ function wholeRecord(op: PlanOp): { what: number; entry: Uint8Array } | null {
   const p = op.payloads[0];
   const off = p[3] | (p[4] << 8);
   const total = p[5] | (p[6] << 8);
-  if ((p[0] !== 2 && p[0] !== 3 && p[0] !== 4) || off !== 0 || total !== p.length - 7 || total > 255) return null;
+  if (
+    (p[0] !== 2 && p[0] !== 3 && p[0] !== 4 && p[0] !== P.what.NAME_POOL && p[0] !== P.what.FONT_PACK) ||
+    off !== 0 ||
+    total !== p.length - 7 ||
+    total > 255
+  )
+    return null;
   return { what: p[0], entry: new Uint8Array([p[1], p[2], total, ...p.slice(7)]) };
 }
 

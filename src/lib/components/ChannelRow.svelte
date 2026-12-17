@@ -2,7 +2,7 @@
   // One channel in the table: the core columns, edited in place (every other field is in ChannelDetails, the side
   // panel). Each change goes through the core (normalised as the radio would hold it, then ferrite's own checks for
   // the problem marker); a field that doesn't parse stays as typed, marked.
-  import { channelTx, checkChannel, positionView, type Channel, type Choices, type Zone } from "../core";
+  import { channelTx, checkChannel, positionView, P, type Channel, type Choices, type Zone } from "../core";
   import { channels } from "../channels.svelte";
 
   let {
@@ -141,7 +141,14 @@
     <button class="open" onclick={onopen} aria-label={`Details for channel ${c.number}`} title="All of this channel's fields">{c.number}</button>
   </td>
   <td class="namecell">
-    <input class="name" value={c.name} maxlength="16" onchange={text("name")} aria-label="Name" />
+    <input
+      class="name"
+      value={c.name}
+      onchange={text("name")}
+      aria-label="Name"
+      spellcheck="false"
+      title={`UTF-8 channel name: up to ${P.name.rawMax} bytes or ${P.name.glyphsMax} glyphs`}
+    />
     {#if where}<span class="pin" role="img" title={`Position ${where.text} (${where.grid})`} aria-label={`Position ${where.text}`}>📍</span>{/if}
   </td>
   <td><input class="freq" value={c.rx} onchange={text("rx")} aria-label="RX MHz" /></td>

@@ -50,7 +50,7 @@ fn check(got: &Import, zones: &[ZoneView]) {
     let mut seen = std::collections::BTreeSet::new();
     for c in &got.channels {
         assert!(seen.insert(c.number), "channel {} twice", c.number);
-        assert!(c.channel().is_ok(), "{c:?}: {:?}", c.channel());
+        assert!(c.channel_for_fields().is_ok(), "{c:?}: {:?}", c.channel_for_fields());
         assert_eq!(c.normal().as_ref(), Ok(c), "not in normal form");
         assert_eq!(check_channel(c, zones.len() as u16), None, "{c:?}");
     }

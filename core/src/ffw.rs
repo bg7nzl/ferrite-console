@@ -14,7 +14,7 @@
 
 use crate::firmware::crc32;
 use crate::migrate::Step;
-use ferrite_core::layout::{AIRLINES, CALIBRATION, DICTIONARY, FONTS, LANGUAGES, LAYOUT_HEADER, LAYOUT_VERSION, MIGRATE_MARK, SCREENS, TEXT_PACK, UPDATE_AREA};
+use ferrite_core::layout::{AIRLINES, CALIBRATION, DICTIONARY, LANGUAGES, LAYOUT_HEADER, LAYOUT_VERSION, MIGRATE_MARK, SCREENS, TEXT_PACK, UPDATE_AREA};
 use ferrite_core::link::{data, msg};
 use ferrite_core::sha256::sha256;
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,7 @@ const PART_HEADER: usize = ferrite_core::part::HEADER;
 const FORBIDDEN: [(&str, Range<u32>); 4] =
     [("calibration", CALIBRATION), ("the update area", UPDATE_AREA), ("the layout header", LAYOUT_HEADER), ("the migration mark", MIGRATE_MARK)];
 /// The layout 3 regions parts may go in.
-const PART_REGIONS: [Range<u32>; 6] = [TEXT_PACK, DICTIONARY, AIRLINES, LANGUAGES, SCREENS, FONTS];
+const PART_REGIONS: [Range<u32>; 5] = [TEXT_PACK, DICTIONARY, AIRLINES, LANGUAGES, SCREENS];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FileEntry {
@@ -398,7 +398,8 @@ mod tests {
         assert!(p.iter().any(|x| x.contains("calibration")), "{p:?}");
         let p = read_with(key(), UPD, false).unwrap_err();
         assert!(p.iter().any(|x| x.contains("update area")), "{p:?}");
-        for (a, max) in [(0x00_F000, 4096), (0x30_0000, 4096), (0x2F_F000, 8192), (0, 4096), (0xE000, 4096), (0x01_0000, 4096), (0x09_0800, 4096)] {
+        // CHANUTF: the Fonts region is the user's glyph pack now, never an update file's part.
+        for (a, max) in [(0x00_F000, 4096), (0x30_0000, 4096), (0x2F_F000, 8192), (0, 4096), (0xE000, 4096), (0x01_0000, 4096), (0x09_0800, 4096), (0x28_0000, 4096)] {
             assert!(target_problem("x", a, 100, max).is_some(), "0x{a:06X}");
             assert!(write_plan(&[Part { file: "x".into(), addr: a, data: vec![0; 100] }]).is_err(), "0x{a:06X}");
         }
@@ -407,6 +408,7 @@ mod tests {
         // to an end below the start in a release build, inside every region).
         assert!(target_problem("x", 0x09_0000, 100, u64::MAX).is_some());
         assert_eq!(target_problem("x", 0x24_8000, 3000, 0x8000), None);
+        assert!(target_problem("x", 0x28_0000, 100, 0x4_0000).is_some(), "CHANUTF: Fonts is the user's glyph pack, not a part");
         assert_eq!(target_problem("airlines.bin", 0x0C_0000, 21_000, 0x8000), None, "ACARS-6: the airline table");
         assert!(target_problem("airlines.bin", 0x0C_0000, 100, 0x9000).is_some(), "past the airline table");
     }
