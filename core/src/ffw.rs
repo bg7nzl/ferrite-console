@@ -14,7 +14,7 @@
 
 use crate::firmware::crc32;
 use crate::migrate::Step;
-use ferrite_core::layout::{AIRLINES, CALIBRATION, DICTIONARY, LANGUAGES, LAYOUT_HEADER, LAYOUT_VERSION, MIGRATE_MARK, SCREENS, TEXT_PACK, UPDATE_AREA};
+use ferrite_core::layout::{AIRLINES, CALIBRATION, DICTIONARY, LAYOUT_HEADER, LAYOUT_VERSION, MIGRATE_MARK, SCREENS, TEXT_PACK, UPDATE_AREA};
 use ferrite_core::link::{data, msg};
 use ferrite_core::sha256::sha256;
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,7 @@ const PART_HEADER: usize = ferrite_core::part::HEADER;
 const FORBIDDEN: [(&str, Range<u32>); 4] =
     [("calibration", CALIBRATION), ("the update area", UPDATE_AREA), ("the layout header", LAYOUT_HEADER), ("the migration mark", MIGRATE_MARK)];
 /// The layout 3 regions parts may go in.
-const PART_REGIONS: [Range<u32>; 5] = [TEXT_PACK, DICTIONARY, AIRLINES, LANGUAGES, SCREENS];
+const PART_REGIONS: [Range<u32>; 4] = [TEXT_PACK, DICTIONARY, AIRLINES, SCREENS];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FileEntry {
@@ -399,7 +399,7 @@ mod tests {
         let p = read_with(key(), UPD, false).unwrap_err();
         assert!(p.iter().any(|x| x.contains("update area")), "{p:?}");
         // CHANUTF: the Fonts region is the user's glyph pack now, never an update file's part.
-        for (a, max) in [(0x00_F000, 4096), (0x30_0000, 4096), (0x2F_F000, 8192), (0, 4096), (0xE000, 4096), (0x01_0000, 4096), (0x09_0800, 4096), (0x28_0000, 4096)] {
+        for (a, max) in [(0x00_F000, 4096), (0x30_0000, 4096), (0x2F_F000, 8192), (0, 4096), (0xE000, 4096), (0x01_0000, 4096), (0x09_0800, 4096), (0x21_0000, 4096), (0x23_F000, 4096), (0x28_0000, 4096)] {
             assert!(target_problem("x", a, 100, max).is_some(), "0x{a:06X}");
             assert!(write_plan(&[Part { file: "x".into(), addr: a, data: vec![0; 100] }]).is_err(), "0x{a:06X}");
         }
