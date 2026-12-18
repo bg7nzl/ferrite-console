@@ -732,7 +732,7 @@ pub fn backup(set: &Set, saved: &str, radio: BTreeMap<String, String>) -> Result
 
 /// A backup file back to a set (zones in their numbers' order), or why not.
 pub fn restore(text: &str) -> Result<(Set, Backup), String> {
-    let b: Backup = serde_json::from_str(text).map_err(|e| format!("not a Ferrite Console backup: {e}"))?;
+    let b: Backup = serde_json::from_str(text).map_err(|e| format!("not a Cementite Console backup: {e}"))?;
     if b.format != BACKUP_FORMAT {
         return Err(format!("not a channel backup (format {:?})", b.format));
     }

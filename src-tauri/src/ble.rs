@@ -62,7 +62,7 @@ pub struct Radios {
 fn unavailable(e: &dyn std::fmt::Display) -> String {
     if cfg!(target_os = "linux") {
         format!(
-            "Bluetooth isn't available. On Linux, Ferrite Console uses the bluetooth service (BlueZ): check it's \
+            "Bluetooth isn't available. On Linux, Cementite Console uses the bluetooth service (BlueZ): check it's \
              running (systemctl status bluetooth) and that Bluetooth is turned on. ({e})"
         )
     } else {
@@ -85,7 +85,7 @@ impl Radios {
     pub async fn scan_start(&self) -> Result<(), String> {
         let a = self.adapter().await?;
         a.start_scan(ScanFilter::default()).await.map_err(|e| {
-            format!("Couldn't scan for Bluetooth devices (is Bluetooth on, and allowed for Ferrite Console?): {e}")
+            format!("Couldn't scan for Bluetooth devices (is Bluetooth on, and allowed for Cementite Console?): {e}")
         })
     }
 

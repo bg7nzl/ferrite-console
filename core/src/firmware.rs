@@ -25,8 +25,14 @@ pub const MODEL_OFF_BOOT: usize = 0x7E0;
 pub const KEY_OFF: usize = 0x400;
 pub const BLOCK: usize = 0x400;
 pub const ENC_START: usize = 0x800;
-/// Text only Ferrite images hold (its terminal's title).
+/// Text a Cementite image holds (its terminal's title). Older images still say Ferrite.
+pub const CEMENTITE_MARK: &[u8] = b"Cementite terminal";
 pub const FERRITE_MARK: &[u8] = b"Ferrite terminal";
+
+/// A Cementite image, or an older image that still carries the Ferrite terminal title.
+pub fn is_our_image(img: &[u8]) -> bool {
+    find(img, CEMENTITE_MARK) || find(img, FERRITE_MARK)
+}
 
 pub const CMD_HELLO: u8 = 0x0A;
 pub const CMD_MODEL: u8 = 0x02;
@@ -238,10 +244,10 @@ pub fn check_file(btf: &[u8]) -> Checked {
         }
         Err(e) => (Vec::new(), vec![e]),
     };
-    let ferrite = find(&img, FERRITE_MARK);
+    let ferrite = is_our_image(&img);
     if !img.is_empty() && !ferrite {
         problems.push(
-            "not a Ferrite image (no \"Ferrite terminal\" in it): Console only updates Ferrite; stock goes back with tools/flash.py"
+            "not a Cementite image (no \"Cementite terminal\" in it): Console only updates Cementite; stock goes back with tools/flash.py"
                 .into(),
         );
     }
@@ -514,7 +520,7 @@ mod tests {
         stock[0x900] = b'X';
         let c = check_file(&pack(&stock));
         assert!(!c.ferrite);
-        assert!(c.problems[0].contains("not a Ferrite image"));
+        assert!(c.problems[0].contains("not a Cementite image"));
 
         assert!(check_file(b"hello").problems[0].contains("too short"));
         assert!(!check_file(&[0xFFu8; 4096]).problems.is_empty());

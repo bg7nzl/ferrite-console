@@ -26,7 +26,7 @@ export function signatureProblem(s: Signed, allowUnsigned: boolean, release = fa
 /** What the page says about it. */
 export function signatureText(s: Signed): string {
   if (s.kind === "signed") return `Signed by Ferrite: ${s.comment}`;
-  if (s.kind === "unsigned") return "Not signed: not a Ferrite release";
+  if (s.kind === "unsigned") return "Not signed: not a Cementite release";
   return `Bad signature: ${s.error}. Console won't use this image.`;
 }
 

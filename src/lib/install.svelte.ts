@@ -324,13 +324,13 @@ async function fbin(
 /** A `.fbin` opened: its parts, each checked against the manifest; or the reason it isn't one. */
 export async function openFbin(b: Uint8Array): Promise<{ spi: Uint8Array; manifest: FbinManifest; marker: Uint8Array | null; icons: Uint8Array | null }> {
   const z = await readZip(b).catch(() => {
-    throw new Error("not a Ferrite backup (.fbin): the zip doesn't read");
+    throw new Error("not a Cementite backup (.fbin): the zip doesn't read");
   });
   const mf = z.get("manifest.json");
   const spi = z.get("spi.bin");
-  if (!mf || !spi) throw new Error("not a Ferrite backup (.fbin): no manifest.json or spi.bin");
+  if (!mf || !spi) throw new Error("not a Cementite backup (.fbin): no manifest.json or spi.bin");
   const manifest = JSON.parse(new TextDecoder().decode(mf)) as FbinManifest;
-  if (manifest.format !== "ferrite-backup") throw new Error("not a Ferrite backup (.fbin)");
+  if (manifest.format !== "ferrite-backup") throw new Error("not a Cementite backup (.fbin)");
   if (sha256Hex(spi) !== manifest.spi.sha256) throw new Error("its spi.bin doesn't match its manifest (a damaged file)");
   const icons = z.get("icons.bin") ?? null;
   if (icons && (!manifest.icons || sha256Hex(icons) !== manifest.icons.sha256)) throw new Error("its icons.bin doesn't match its manifest (a damaged file)");
@@ -556,11 +556,11 @@ class Install {
   private async ferriteFromFeedLoad() {
     const n = await newerFirmware("").catch(() => null);
     if (!n) {
-      this.releaseError = "Console couldn't get the Ferrite release from ferritefw.dev. Check the connection and reload, or use a file (Advanced).";
+      this.releaseError = "Console couldn't get a Cementite release. Check the connection and reload, or use a file (Advanced).";
       return;
     }
     if (!("usable" in n)) {
-      this.releaseError = `Ferrite ${n.needsConsole} needs Console ${n.console} or newer: update Console first (reload this page, or get it from ferritefw.dev).`; // UPD-30.1
+      this.releaseError = `Cementite ${n.needsConsole} needs Console ${n.console} or newer. This copy does not download Console updates.`; // UPD-30.1
       return;
     }
     const r: Release = { version: n.usable.version, file: n.usable.file, sha256: n.usable.sha256 };
@@ -760,7 +760,7 @@ class Install {
   /** The backup is of a radio already running Ferrite (`check_backup`): Install can't go on, Update can. The reader
    *  runs in Ferrite's place by now, so the radio needs Ferrite sent again (ferrite#421). */
   get ferriteOnRadio(): boolean {
-    return this.backupStep === "failed" && !!this.check?.problems.some((p) => p.includes("radio running Ferrite"));
+    return this.backupStep === "failed" && !!this.check?.problems.some((p) => p.includes("radio running Cementite"));
   }
 
   /** The cable for Update, held as it is (the radio stays on the reader, ready for the bootloader); Install lets go
@@ -1305,15 +1305,15 @@ class Install {
   get installBlock(): string {
     if (!this.unlocked) return "Take the backup and save it first.";
     if (this.skipBackup) {
-      if (!this.ferrite || !this.ferriteCheck) return "No Ferrite image: pick one under Advanced.";
+      if (!this.ferrite || !this.ferriteCheck) return "No Cementite image: pick one under Advanced.";
       if (this.ferriteCheck.problems.length) return this.ferriteCheck.problems.join(" ");
       if (!this.connected) return "Connect the radio.";
       return "";
     }
     if (!uidKey(this.uid)) return installIdProblem(this.uid, null); // BACKUP-2.1
     if (this.check?.pending_update)
-      return "A stock phone or Bluetooth update is waiting in this radio (0xA55A at 0x300000): the bootloader would flash it over Ferrite. Let stock finish or clear that update, then take a new backup.";
-    if (!this.ferrite || !this.ferriteCheck) return "No Ferrite image: pick one under Advanced.";
+      return "A stock phone or Bluetooth update is waiting in this radio (0xA55A at 0x300000): the bootloader would flash it over Cementite. Let stock finish or clear that update, then take a new backup.";
+    if (!this.ferrite || !this.ferriteCheck) return "No Cementite image: pick one under Advanced.";
     if (this.ferriteCheck.problems.length) return this.ferriteCheck.problems.join(" ");
     if (!this.connected) return "Connect the radio.";
     return "";
@@ -1390,7 +1390,7 @@ class Install {
       }
       const update = FirmwareUpdate.ferrite(this.ferrite!.bytes, this.patch ?? undefined);
       await this.flash(update, "Ferrite");
-      this.message = "Sent. Ferrite starts, sets up its storage and opens its first-run setup…";
+      this.message = "Sent. Cementite starts, sets up its storage and opens its first-run setup…";
       this.installed = (await this.hello(FIRST_BOOT_MS)) ?? "";
       if (this.ffw && !this.ffw.is_empty()) await this.parts(this.ffw);
       this.installStep = "done";
@@ -1411,14 +1411,14 @@ class Install {
    *  then the radio restarts with them. Without them Ferrite runs with its fallbacks. */
   private async parts(f: FfwFile) {
     const t = this.t!;
-    this.message = "Writing Ferrite's SPI parts (text, logo, terminal pages)…";
+    this.message = "Writing Cementite's SPI parts (text, logo, terminal pages)…";
     const link = new Link(t);
     try {
       await link.open();
       await link.hello();
       await writeParts(t, link, f, (m) => (this.message = m), () => this.held());
     } catch (e) {
-      throw new Error(`Ferrite is installed, but its SPI parts didn't go in (${(e as Error).message}). It runs with short messages until they do: install the same file again from Update.`);
+      throw new Error(`Cementite is installed, but its SPI parts didn't go in (${(e as Error).message}). It runs with short messages until they do: install the same file again from Update.`);
     } finally {
       link.close();
       this.wire?.attach();
@@ -1563,11 +1563,11 @@ class Install {
         }
       }
       if (!started) {
-      this.message = "Asking the radio (it must run Ferrite)…";
+      this.message = "Asking the radio (it must run Cementite)…";
       await link.open();
       // Plain frames: the radio's restore loop reads no compressed ones (it stopped after one block, Nov 16, 2026).
       await link.helloPlain().catch(() => {
-        throw new NotFerrite("The radio doesn't answer as Ferrite: check the cable and that it is on. If it runs stock, nicFW, or a Ferrite that won't start, use “Start from the bootloader”.");
+        throw new NotFerrite("The radio doesn't answer as Cementite: check the cable and that it is on. If it runs stock, nicFW, or a Cementite that won't start, use “Start from the bootloader”.");
       });
       // Decision 263, before anything stops: the backup must be this radio's by its MCU ID (INFO's; calibration can
       // be the same on two radios). The START answer's ID is checked again by the plan.
@@ -1589,7 +1589,7 @@ class Install {
       started = await link.ask(STOCK_RESTORE, new Uint8Array([OP_START]), 10_000);
       }
       const { status, rest } = started;
-      if (status === 2) throw new Error("This Ferrite is older than the way back: update it first (Firmware Update), then try again.");
+      if (status === 2) throw new Error("This Cementite is older than the way back: update it first (Firmware Update), then try again.");
       if (status !== 0) throw new Error(`The radio refused: ${statusText(status, rest)}.`);
       const start = restoreStart(rest);
       if (!start) throw new Error("The radio's answer didn't parse. Turn it off and on, then try again.");

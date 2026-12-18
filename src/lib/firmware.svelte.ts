@@ -208,10 +208,10 @@ class Firmware {
       this.bytes = null;
       this.signature = null;
       this.error = /\.btf$/i.test(files[0].name)
-        ? `${files[0].name} is a bare firmware image (.btf): Update installs only a Ferrite update file (.ffw). ` +
+        ? `${files[0].name} is a bare firmware image (.btf): Update installs only a Cementite update file (.ffw). ` +
           "To go back to the stock firmware, use Back to stock (it puts your backup back first). For SSB, use Add SSB above with your stock .BTF. " +
-          "For an earlier Ferrite release, choose that release's .ffw."
-        : `${files[0].name} is not a Ferrite update file (.ffw).`;
+          "For an earlier Cementite release, choose that release's .ffw."
+        : `${files[0].name} is not a Cementite update file (.ffw).`;
       this.stage = "pick";
       return;
     }
@@ -362,7 +362,7 @@ class Firmware {
       await this.loadBundled();
       await this.useBundled();
     }
-    if (!this.bytes) return this.fail(new Error(this.error || "Console has no Ferrite release to send. Choose a file (Advanced)."), false);
+    if (!this.bytes) return this.fail(new Error(this.error || "Console has no Cementite release to send. Choose a file (Advanced)."), false);
     this.error = "";
     this.stage = "rebooting";
     this.message = "Restarting the radio into its bootloader…";
@@ -440,7 +440,7 @@ class Firmware {
         if (r === null) throw new Error("No radio is waiting in the bootloader. Connect it as usual, or use tools/flash.py.");
         if (r !== E_INSIDE)
           throw new Error(
-            "The radio was just turned on, not waiting after a failed update, so Console can't tell it runs Ferrite. Turn it off and on, connect as usual, or use tools/flash.py.",
+            "The radio was just turned on, not waiting after a failed update, so Console can't tell it runs Cementite. Turn it off and on, connect as usual, or use tools/flash.py.",
           );
       }
       this.stage = "sending";

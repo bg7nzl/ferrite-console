@@ -47,7 +47,7 @@
     >
   </div>
   <p class="note">
-    {#if airlines.busy}{airlines.busy}{:else if airlines.error}<span class="err">{airlines.error}</span>{:else}Names the airline on ACARS messages (Tools › ACARS). Every Ferrite update carries the list too. {why}{/if}
+    {#if airlines.busy}{airlines.busy}{:else if airlines.error}<span class="err">{airlines.error}</span>{:else}Names the airline on ACARS messages (Tools › ACARS). Every Cementite update carries the list too. {why}{/if}
   </p>
 </div>
 

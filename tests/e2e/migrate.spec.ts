@@ -202,7 +202,7 @@ test("an update whose firmware stores another layout moves the data as part of i
   const pc = page.locator('[data-k="power-cycled"]'); // a v0.9.4 radio asks for the power-cycle first
   if (await pc.count()) await pc.check();
   await page.getByRole("button", { name: /^(Update|Install again)…$/ }).click();
-  const wizard = page.getByRole("dialog", { name: "Update Ferrite" });
+  const wizard = page.getByRole("dialog", { name: "Update Cementite" });
   await wizard.getByRole("checkbox").uncheck(); // the backup kept in Console only (no download)
   await wizard.getByRole("button", { name: "Update", exact: true }).click();
   // The blocks, the restart, then (HELLO: layout 3 firmware, layout 2 chip) the move, without another click.

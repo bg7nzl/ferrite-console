@@ -6,7 +6,7 @@
 <div class="wm">
   <img src={logo} alt="" width={size} height={size} />
   <div>
-    <div class="name" style:font-size={`${size * 0.8}px`}>Ferrite</div>
+    <div class="name" style:font-size={`${size * 0.8}px`}>Cementite</div>
     <div class="sub">Console</div>
   </div>
 </div>

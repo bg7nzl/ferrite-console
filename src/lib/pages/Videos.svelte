@@ -11,7 +11,7 @@
 <div class="page">
   <section class="card">
     <h1>Videos</h1>
-    <p class="sub">Ferrite on the radio, recorded from its own screens. The keys pressed show under the screen, so each one is a short tutorial.</p>
+    <p class="sub">Ferrite's screen recordings, not Cementite. The keys pressed show under the screen, so each one is a short tutorial.</p>
     {#if videos.state === "loading" || videos.state === "idle"}
       <p class="sub">Loading…</p>
     {:else if videos.state === "failed"}

@@ -85,6 +85,6 @@ test("a zip that isn't a codeplug is refused", async () => {
   const empty = Buffer.alloc(22);
   empty.writeUInt32LE(0x06054b50, 0);
   await page.locator('input[type=file][accept^=".json"]').setInputFiles({ name: "photos.zip", mimeType: "application/zip", buffer: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), empty]) });
-  await expect(page.locator(".banner")).toContainText("not a Ferrite codeplug");
+  await expect(page.locator(".banner")).toContainText("not a Cementite codeplug");
   expect(await table()).toEqual(before);
 });

@@ -97,7 +97,7 @@
   // where the radio stands against the list
   const radioState = $derived.by(() => {
     if (!connected) return "Connect a radio to put your picks on it.";
-    if (!satellites.held) return supported ? "Reading the radio's satellites…" : "This radio's firmware has no satellites over the link: update Ferrite.";
+    if (!satellites.held) return supported ? "Reading the radio's satellites…" : "This radio's firmware has no satellites over the link: update Cementite.";
     const held = satellites.held;
     if (!held.length) return "The radio holds no satellites yet: Write puts your picks on it.";
     const listed = satellites.toWrite;
@@ -243,7 +243,7 @@
         </tbody>
       </table>
       <p class="sub small">
-        With an uplink, 2 m and 70 cm only (144-148 and 430-440 MHz). No uplink: receive only, on any frequency the radio receives (64-630 and 756-1300 MHz; outside 2 m and 70 cm it needs Ferrite 0.9.9 on the radio). Up to five transmitters. Your satellite's elements
+        With an uplink, 2 m and 70 cm only (144-148 and 430-440 MHz). No uplink: receive only, on any frequency the radio receives (64-630 and 756-1300 MHz; outside 2 m and 70 cm it needs Cementite 0.9.9 on the radio). Up to five transmitters. Your satellite's elements
         aren't updated from the list: paste a fresh TLE when its data age turns amber.
       </p>
       {#if formError}<p class="problem" role="alert" data-k="custom-error">{formError}</p>{/if}

@@ -139,7 +139,7 @@ pub fn check_backup(b: &[u8]) -> BackupCheck {
     let mut problems = shape_problems(b);
     if ferrite_storage(b) {
         problems.push(
-            "this is a backup of a radio running Ferrite (Ferrite's storage is on its chip), not of stock firmware: it can't bring stock back. Keep the backup taken before Ferrite was first installed".into(),
+            "this is a backup of a radio running Cementite (its storage is on the chip), not of stock firmware: it can't bring stock back. Keep the backup taken before Cementite was first installed".into(),
         );
     }
     let pending = pending_update(b);
@@ -660,7 +660,7 @@ fn image_check(btf: &[u8], limit: usize, want: impl Fn(&[u8]) -> Option<String>)
 /// A reader image (ferrite's or hwtest's): its own mark, never Ferrite, below the stock marker sector.
 pub fn check_reader(btf: &[u8]) -> ImageCheck {
     image_check(btf, APP_MAX, |img| {
-        (!find(img, READER_MARK) || find(img, FERRITE_MARK))
+        (!find(img, READER_MARK) || firmware::is_our_image(img))
             .then(|| "not the reader image (no fdump command in it)".into())
     })
     .0
@@ -669,7 +669,7 @@ pub fn check_reader(btf: &[u8]) -> ImageCheck {
 /// The restorer image (BACKUP-13): its own mark, never Ferrite or the reader, below the stock marker sector.
 pub fn check_restorer(btf: &[u8]) -> ImageCheck {
     image_check(btf, APP_MAX, |img| {
-        (!find(img, RESTORER_MARK) || find(img, FERRITE_MARK) || find(img, READER_MARK))
+        (!find(img, RESTORER_MARK) || firmware::is_our_image(img) || find(img, READER_MARK))
             .then(|| "not the restorer image".into())
     })
     .0
@@ -693,8 +693,8 @@ pub fn reader_has_fdumpz(btf: &[u8]) -> bool {
 /// A stock `.BTF` for the way back: the bootloader's own limit, and not Ferrite or the reader.
 pub fn check_stock(btf: &[u8]) -> ImageCheck {
     image_check(btf, BOOT_MAX, |img| {
-        if find(img, FERRITE_MARK) {
-            Some("this is a Ferrite image, not stock firmware".into())
+        if firmware::is_our_image(img) {
+            Some("this is a Cementite image, not stock firmware".into())
         } else if find(img, READER_MARK) {
             Some("this is the reader image, not stock firmware".into())
         } else if find(img, RESTORER_MARK) {
@@ -1118,7 +1118,7 @@ mod tests {
         use ferrite_store::store::{header_bytes, mark_bytes};
         let stock = backup();
         assert!(!ferrite_storage(&stock));
-        let ferrite_said = |b: &[u8]| check_backup(b).problems.iter().any(|p| p.contains("backup of a radio running Ferrite"));
+        let ferrite_said = |b: &[u8]| check_backup(b).problems.iter().any(|p| p.contains("backup of a radio running Cementite"));
         assert!(!ferrite_said(&stock));
 
         let mut f = stock.clone();

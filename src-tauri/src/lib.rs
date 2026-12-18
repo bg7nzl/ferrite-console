@@ -283,7 +283,7 @@ fn file_error_as(what: &str, path: &std::path::Path, e: &std::io::Error, root: b
 /// What to say when Console runs as root (Linux, with sudo): its Downloads is root's, and the cable needs no root.
 fn root_note(root: bool) -> String {
     if root {
-        " Ferrite Console is running as root: run it as your own user instead. For the cable, add yourself to the \
+        " Cementite Console is running as root: run it as your own user instead. For the cable, add yourself to the \
          dialout group (sudo usermod -aG dialout $USER), then log out and back in."
             .into()
     } else {

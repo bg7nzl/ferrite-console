@@ -53,7 +53,7 @@ class Ssb {
     const patch = ssbExtract(new Uint8Array(await file.arrayBuffer()));
     if (!patch) return void (this.error = `No SSB patch in ${file.name}. Choose the stock firmware file (.BTF) from the radio maker's website.`);
     const plan = ssbWritePlan(patch);
-    if (!plan) return void (this.error = `${file.name} has an SSB patch, but not the one Ferrite knows, so Console won't send it. Try another stock version.`);
+    if (!plan) return void (this.error = `${file.name} has an SSB patch, but not the one Cementite knows, so Console won't send it. Try another stock version.`);
     const sha = plan[0].subarray(5, 37);
     radio.busy = "Adding SSB";
     [this.done, this.total] = [0, plan.length];
@@ -77,7 +77,7 @@ class Ssb {
     } catch (e) {
       const tooOld = e instanceof RadioError && e.status === 2;
       this.tooOld ||= tooOld;
-      this.error = tooOld ? "This radio's Ferrite can't take SSB over the link yet: update it first, then add SSB." : `SSB didn't go in: ${(e as Error).message}. USB, LSB and CW stay hidden until it does.`;
+      this.error = tooOld ? "This radio's Cementite can't take SSB over the link yet: update it first, then add SSB." : `SSB didn't go in: ${(e as Error).message}. USB, LSB and CW stay hidden until it does.`;
       debugLog(`ssb: add failed: ${(e as Error).message}`);
     } finally {
       [this.done, this.total] = [0, 0];

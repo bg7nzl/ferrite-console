@@ -15,7 +15,7 @@
     <h2>What's new{picked.show.length > 1 ? ` since ${running.replace(/^v/i, "")}` : ` in ${picked.show[0].version}`}</h2>
     {#each picked.show as n, i (n.version)}
       <details open={i === 0 || undefined} data-k="notes-{n.version}">
-        <summary>Ferrite {n.version}{n.date ? ` (${n.date})` : ""}</summary>
+        <summary>Cementite {n.version}{n.date ? ` (${n.date})` : ""}</summary>
         <!-- renderMarkdown escapes the notes' text: only the markup it makes itself gets through -->
         <div class="md">{@html renderMarkdown(n.markdown)}</div>
       </details>

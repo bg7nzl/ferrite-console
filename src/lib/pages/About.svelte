@@ -32,19 +32,19 @@
 <div class="card about">
   <Wordmark size={44} />
   <p>
-    Ferrite Console is the companion app for Ferrite, firmware for the Radtel RT-950 Pro and radios built on the same hardware: the radio's screen and
+    Cementite Console is the companion app for Cementite, unofficial firmware built from Ferrite for the Radtel RT-950 Pro and radios built on the same hardware: the radio's screen and
     keys on the computer, its channels, zones and settings read and written, APRS messages and stations heard, and
     firmware installed and updated.
   </p>
   <p class="sub">
-    How to use the radio: the <a href="https://manual.ferritefw.dev" target="_blank" rel="noopener">user guide</a>.
+    How to use the radio: the <a href="https://manual.ferritefw.dev" target="_blank" rel="noopener">Ferrite user guide</a>.
     Get the radio: <a href="https://www.radtels.com/products/radtel-rt-950-pro-27mhz-tx-rx-10w-walkie-talkie-am-fm-usb-lsb-cw-receive-gps-aprs-wireless-bluetooth-phone-programming-noaa-two-way-radio?ref=FERRITEFW&variant=44669996794064" target="_blank" rel="noopener sponsored">Radtel RT-950 Pro</a>.
   </p>
   <dl>
     <dt>Version</dt>
     <dd>{version} ({shell})</dd>
     <dt>Protocol</dt>
-    <dd>Ferrite link protocol 1 (manual chapter 29), the same code as the radio's (ferrite-core, compiled to WebAssembly)</dd>
+    <dd>Link protocol 1 (the Ferrite manual, chapter 29), the same code as the radio's (ferrite-core, compiled to WebAssembly)</dd>
     <dt>Connections</dt>
     <dd>The programming cable (Web Serial, 115200 8N1 without compression; 230400 with Live View's High speed) and the radio's Bluetooth (Web Bluetooth, FFE0/FFE1)</dd>
     <dt>Never</dt>

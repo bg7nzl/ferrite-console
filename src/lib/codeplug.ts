@@ -107,21 +107,21 @@ export async function readCodeplug(bytes: Uint8Array): Promise<{ manifest: Manif
   try {
     files = await readZip(bytes);
   } catch (e) {
-    throw new Error(`not a Ferrite codeplug: ${(e as Error).message}`);
+    throw new Error(`not a Cementite codeplug: ${(e as Error).message}`);
   }
   const dec = new TextDecoder();
   const mf = files.get("manifest.json");
-  if (!mf) throw new Error("not a Ferrite codeplug: a zip without manifest.json");
+  if (!mf) throw new Error("not a Cementite codeplug: a zip without manifest.json");
   let m: Manifest;
   try {
     m = JSON.parse(dec.decode(mf));
   } catch {
-    throw new Error("not a Ferrite codeplug: its manifest.json isn't JSON");
+    throw new Error("not a Cementite codeplug: its manifest.json isn't JSON");
   }
-  if (m?.format !== FORMAT) throw new Error(`not a Ferrite codeplug: its manifest says format ${JSON.stringify(m?.format)}`);
-  if (!Number.isInteger(m.version) || m.version < 1) throw new Error(`not a Ferrite codeplug: format version ${JSON.stringify(m.version)}`);
+  if (m?.format !== FORMAT) throw new Error(`not a Cementite codeplug: its manifest says format ${JSON.stringify(m?.format)}`);
+  if (!Number.isInteger(m.version) || m.version < 1) throw new Error(`not a Cementite codeplug: format version ${JSON.stringify(m.version)}`);
   if (m.version > VERSION)
-    throw new Error(`a newer codeplug (format version ${m.version}) than this Console reads (version ${VERSION}): update Ferrite Console to open it`);
+    throw new Error(`a newer codeplug (format version ${m.version}) than this Console reads (version ${VERSION}): update Cementite Console to open it`);
   const parts: Parts = {};
   // Parts this Console doesn't know (added later without a version change) are left alone.
   for (const p of PARTS) {

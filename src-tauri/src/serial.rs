@@ -72,19 +72,19 @@ pub fn open_error(name: &str, e: &serialport::Error) -> String {
             let group = port_group(name).unwrap_or_else(|| "dialout".into());
             if my_groups().iter().any(|g| *g == group) {
                 return format!(
-                    "Linux won't let Ferrite Console open {name}, though you're in the {group} group: log out and back \
+                    "Linux won't let Cementite Console open {name}, though you're in the {group} group: log out and back \
                      in (or restart) so the group takes effect. ({})",
                     e.description
                 );
             }
             return format!(
-                "Linux won't let Ferrite Console open {name}: your user isn't in the {group} group, which may use \
+                "Linux won't let Cementite Console open {name}: your user isn't in the {group} group, which may use \
                  serial ports. Run this in a terminal, then log out and back in (or restart):\n\n    sudo usermod -aG {group} $USER\n\n({})",
                 e.description
             );
         }
         #[allow(unreachable_code)]
-        return format!("This computer won't let Ferrite Console open {name} (permission denied): {}", e.description);
+        return format!("This computer won't let Cementite Console open {name} (permission denied): {}", e.description);
     }
     if busy {
         return format!(

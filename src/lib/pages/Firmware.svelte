@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Tools › Firmware Update: a Ferrite update file (.ffw, ferrite decision 335) or a bare .btf into a radio already on
-  // Ferrite, over the cable. The checks and the
+  // Tools › Firmware Update: a Cementite update file (.ffw, ferrite decision 335) or a bare .btf into a radio already on
+  // Cementite, over the cable. The checks and the
   // bootloader's frames are the core's (tools/btf.py and tools/flash.py, ported); the flow is firmware.svelte.ts.
   import { firmware } from "../firmware.svelte";
   import { radio } from "../radio.svelte";
@@ -8,7 +8,7 @@
   import { bridgeEnabled } from "../transport/bridge";
   import UpdateWizard from "../components/UpdateWizard.svelte";
   import ReleaseNotes from "../components/ReleaseNotes.svelte";
-  import { appUpdate, CONSOLE_DOWNLOADS } from "../updates.svelte";
+  import { appUpdate } from "../updates.svelte";
   import { isTauri } from "../transport/native";
   import { olderThan } from "../version";
   import { ssb } from "../ssb.svelte";
@@ -42,16 +42,16 @@
   // A file chosen here (not the bundled release): Advanced stays open to show its checks.
   const chosen = $derived(!!firmware.fileName && firmware.fileName !== firmware.bundled?.file);
   const current = $derived(!!mine && !!latest && bare(mine).startsWith(bare(latest)));
-  // Ferrite 0.9.4 and earlier could leave some radios' memory chips (Macronix) stuck mid-write; only a power-off clears
+  // Cementite 0.9.4 and earlier could leave some radios' memory chips (Macronix) stuck mid-write; only a power-off clears
   // a chip, and an update's restart doesn't cut its power. So a radio on one of those is turned off and on first, and
   // Update waits for the owner to say so (ferrite SAFE-1.3, Nov 20, 2026).
   const needsPowerCycle = $derived(connected && !!mine && olderThan(mine, "0.9.5"));
   let powerCycled = $state(false);
-  // UPD-25.1: a release older than the radio's Ferrite is refused; an older file chosen by hand is a downgrade, noted.
+  // UPD-25.1: a release older than the radio's Cementite is refused; an older file chosen by hand is a downgrade, noted.
   const down = $derived(firmware.downgrade);
 
   void firmware.loadBundled();
-  // A newer Console stays available as a separate update, but does not hold Ferrite updates in this fork.
+  // A newer Console stays available as a separate update, but does not hold Cementite updates in this fork.
   // Offline or the feed unread: nothing known, nothing shown. A failed update's recovery is never held.
   void appUpdate.check();
   const consoleFirst = $derived(appUpdate.version);
@@ -77,7 +77,7 @@
 
 <div class="page">
   <section class="card intro">
-    <h1>Update Ferrite</h1>
+    <h1>Update Cementite</h1>
     <dl class="facts">
       <dt>Your radio</dt>
       <dd data-k="now">{connected ? mine || "?" : "not connected"}</dd>
@@ -85,24 +85,24 @@
       <dd data-k="latest">{latest || "none in this copy of Console: choose a file under Advanced"}{!chosen && firmware.bundled?.url ? " (downloaded from ferritefw.dev)" : ""}</dd>
     </dl>
     {#if firmware.needsConsole && !consoleFirst}<!-- UPD-30's "Update Console first" says it when it is up -->
-      <p class="sub" data-k="needs-console">Ferrite {firmware.needsConsole} is out; it needs a newer Console. <a href={CONSOLE_DOWNLOADS} target="_blank" rel="noopener">Get it</a>.</p>
+      <p class="sub" data-k="needs-console">Cementite {firmware.needsConsole} needs a newer Console. This copy does not download Console updates.</p>
     {/if}
     {#if needsPowerCycle}
       <div class="power" role="alert" data-k="power-cycle">
         <strong>Turn the radio off and on before updating.</strong>
-        <p>Ferrite {mine} can leave some radios' memory chip stuck, and only switching the radio off clears it (an update's restart doesn't). Turn the radio off with the knob, wait 10 seconds, turn it on, connect again here, then update. After the update, write your channels again.</p>
+        <p>Cementite {mine} can leave some radios' memory chip stuck, and only switching the radio off clears it (an update's restart doesn't). Turn the radio off with the knob, wait 10 seconds, turn it on, connect again here, then update. After the update, write your channels again.</p>
         <label><input type="checkbox" bind:checked={powerCycled} data-k="power-cycled" /> I turned the radio off for 10 seconds and back on</label>
       </div>
     {/if}
     {#if consoleFirst}
       <div class="power" role="alert" data-k="console-first">
         <strong>Console update available.</strong>
-        <p>Console {consoleFirst} is out. You can update Console separately; this fork does not hold Ferrite updates for it.{isTauri() ? "" : " On the web, reload this page for the latest Console."}</p>
+        <p>Console {consoleFirst} is out. You can update Console separately; this fork does not hold Cementite updates for it.{isTauri() ? "" : " On the web, reload this page for the latest Console."}</p>
         {#if appUpdate.installable}
           <button class="btn primary" disabled={appUpdate.busy} onclick={() => appUpdate.install()}>{appUpdate.busy ? "Updating Console…" : `Install Console ${consoleFirst} and restart`}</button>
           {#if appUpdate.error}<p class="sub">{appUpdate.error}</p>{/if}
         {:else if isTauri()}
-          <a class="btn primary" href={CONSOLE_DOWNLOADS} target="_blank" rel="noopener">Download Console {consoleFirst}</a>
+          <p class="sub">This copy does not download Console updates.</p>
         {:else}
           <button class="btn primary" onclick={() => location.reload()}>Reload</button>
         {/if}
@@ -126,7 +126,7 @@
       {#if ssb.held === true}
         <p data-k="ssb-held">This radio has SSB: USB, LSB and CW work in HF mode.</p>
       {:else if ssb.tooOld}
-        <p data-k="ssb-held">Update Ferrite first, then you can add SSB here.</p>
+        <p data-k="ssb-held">Update Cementite first, then you can add SSB here.</p>
       {:else if ssb.held === false}
         <p data-k="ssb-held">This radio has no SSB yet, so USB, LSB and CW are hidden in HF mode. Add it from your stock firmware file (.BTF, from the radio maker's website). Console takes the part it needs from the file, here on this computer.</p>
       {/if}
@@ -152,8 +152,8 @@
         <button class="btn quiet" disabled={firmware.running} onclick={() => firmware.useBundled()}>Back to the latest release</button>
       {/if}
     </div>
-    <p class="sub hint">A Ferrite update file (.ffw: the firmware and its SPI parts, signed inside), such as an earlier release's. Update then installs it. Not a .btf: the stock firmware goes back with <a href="#/restore">Back to stock</a>, and SSB with Add SSB above.</p>
-    <label class="opt"><input type="checkbox" checked={firmware.devUnsigned} disabled={firmware.running} onchange={(e) => firmware.setDevUnsigned((e.currentTarget as HTMLInputElement).checked)} aria-label="Allow unsigned files" /> Allow unsigned files (developer: your own builds of Ferrite)</label>
+    <p class="sub hint">A Cementite update file (.ffw: the firmware and its SPI parts, signed inside), such as an earlier release's. Update then installs it. Not a .btf: the stock firmware goes back with <a href="#/restore">Back to stock</a>, and SSB with Add SSB above.</p>
+    <label class="opt"><input type="checkbox" checked={firmware.devUnsigned} disabled={firmware.running} onchange={(e) => firmware.setDevUnsigned((e.currentTarget as HTMLInputElement).checked)} aria-label="Allow unsigned files" /> Allow unsigned files (developer: your own builds of Cementite)</label>
     {#if check}
       <dl class="facts" aria-label="File checks">
         <dt>Version</dt>

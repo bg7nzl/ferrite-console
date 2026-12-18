@@ -97,7 +97,7 @@ class Pictures {
     if (!link) return;
     this.error = this.notice = "";
     if (!canWrite()) {
-      this.error = `Writing pictures needs Ferrite ${PICTURES_FROM} or newer.`;
+      this.error = `Writing pictures needs Cementite ${PICTURES_FROM} or newer.`;
       return;
     }
     if (radio.kind !== "cable") {

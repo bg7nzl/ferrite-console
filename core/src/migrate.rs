@@ -109,7 +109,7 @@ impl Copy {
 
     /// A copy back from its file, or why not.
     pub fn from_file(f: &[u8]) -> Result<Copy, String> {
-        const BAD: &str = "This isn't a Ferrite Console data backup (a layout copy).";
+        const BAD: &str = "This isn't a Cementite Console data backup (a layout copy).";
         if f.len() < 4 || &f[..4] != FILE_MAGIC {
             return Err(BAD.into());
         }
@@ -118,7 +118,7 @@ impl Copy {
         }
         let v = le16(f, 4);
         if v > FILE_VERSION {
-            return Err(format!("The data backup is a newer format (version {v}) than this Console reads: update Ferrite Console."));
+            return Err(format!("The data backup is a newer format (version {v}) than this Console reads: update Cementite Console."));
         }
         let body = &f[..f.len() - 4];
         if crc32(body) != le32(f, f.len() - 4) {

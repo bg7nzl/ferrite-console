@@ -76,7 +76,7 @@ test("protocol: an old radio is only updated, then connects as usual", async ({ 
   const pc = page.locator('[data-k="power-cycled"]'); // a v0.9.4 radio asks for the power-cycle first
   if (await pc.count()) await pc.check();
   await page.getByRole("button", { name: /^(Update|Install again)…$/ }).click();
-  const w = page.getByRole("dialog", { name: "Update Ferrite" });
+  const w = page.getByRole("dialog", { name: "Update Cementite" });
   await expect(w.locator('[data-k="now"]')).toHaveText(/^v?\d+\.\d+\.\d+/);
   await w.getByRole("button", { name: "Update", exact: true }).click();
   await expect(page.getByRole("region", { name: "Update done" })).toBeVisible({ timeout: 45_000 });

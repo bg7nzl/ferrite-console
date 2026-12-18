@@ -57,7 +57,7 @@ pub fn header() {
     }
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     line(&format!(
-        "Ferrite Console {} debug log: {} {}, unix time {secs}, log file {}",
+        "Cementite Console {} debug log: {} {}, unix time {secs}, log file {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,

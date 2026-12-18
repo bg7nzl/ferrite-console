@@ -17,13 +17,13 @@ test("update: the image goes on, Console connects again, the radio keeps what it
   await allowUnsigned(page); // a local build: unsigned (UPD-27)
   await connect(page, 30_000);
   await page.getByLabel("Firmware file").setInputFiles({ name: basename(image), mimeType: "application/octet-stream", buffer: readFileSync(image) });
-  await expect(page.locator('[data-k="signature"]')).toHaveText("Not signed: not a Ferrite release");
+  await expect(page.locator('[data-k="signature"]')).toHaveText("Not signed: not a Cementite release");
   await shot(page, info, "80-update-checked");
 
   const box = page.locator('[data-k="power-cycled"]');
   if (await box.count()) await box.check();
   await page.getByRole("button", { name: /^(Update|Install again)…$/ }).click();
-  const wizard = page.getByRole("dialog", { name: "Update Ferrite" });
+  const wizard = page.getByRole("dialog", { name: "Update Cementite" });
   await wizard.getByRole("button", { name: "Update", exact: true }).click();
   oracle.restart(); // the radio restarts: a new Bluetooth session after
   const done = page.getByRole("region", { name: "Update done" });

@@ -40,7 +40,7 @@ mod mac {
             // SAFETY: as above.
             let status = unsafe { mgr.authorizationStatus() };
             if status == CLAuthorizationStatus::Denied || status == CLAuthorizationStatus::Restricted {
-                return Err("Location is off for Ferrite Console: System Settings › Privacy & Security › Location Services".into());
+                return Err("Location is off for Cementite Console: System Settings › Privacy & Security › Location Services".into());
             }
             Ok(unsafe { mgr.location() }.map(|l| {
                 let c = unsafe { l.coordinate() };

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Firmware › Back to stock: Ferrite off a radio (BACKUP-7, BACKUP-8, decision 263). The flow is install.svelte.ts's
-  // restore (the backup into Ferrite's own ranges over the link, never calibration or the update area, then the
+  // Firmware › Back to stock: Cementite off a radio (BACKUP-7, BACKUP-8, decision 263). The flow is install.svelte.ts's
+  // restore (the backup into Cementite's own ranges over the link, never calibration or the update area, then the
   // owner's stock .BTF through the bootloader); the plan and the ID checks are the core's.
   import { install as I } from "../install.svelte";
   import { markerWord } from "../core";
@@ -34,7 +34,7 @@
 <div class="page">
   <section class="card" aria-label="Back to stock">
     <h1>Back to stock</h1>
-    <p>For a radio that should go back to its stock firmware. Console writes your backup back (never calibration or the update area), then installs your stock firmware. A radio running Ferrite does it itself; one on stock, nicFW, or a Ferrite that won't start gets a small restorer through the bootloader first (“Start from the bootloader”).</p>
+    <p>For a radio that should go back to its stock firmware. Console writes your backup back (never calibration or the update area), then installs your stock firmware. A radio running Cementite does it itself; one on stock, nicFW, or a Cementite that won't start gets a small restorer through the bootloader first (“Start from the bootloader”).</p>
 
     <h2>1. Your files</h2>
     <div class="two">
@@ -58,7 +58,7 @@
         {:else if I.restoreIconsFrom === "file"}
           From the icons file: they go back too.
         {:else}
-          Not with this backup (an older .bin, or a radio that had Ferrite before it). Stock's main-menu tiles are in the radio's own flash, which every Ferrite install writes over: without an icons file (Install's "Save them as a file…", from a radio that never had Ferrite) the tiles stay blank on stock. Drop one here.
+          Not with this backup (an older .bin, or a radio that had Cementite before it). Stock's main-menu tiles are in the radio's own flash, which every Cementite install writes over: without an icons file (Install's "Save them as a file…", from a radio that never had Cementite) the tiles stay blank on stock. Drop one here.
         {/if}
       </span>
     </label>
@@ -104,7 +104,7 @@
       <div class="banner warn" role="group" aria-label="Confirm the radio">
         <p>
           A backup from another radio overwrites this radio's settings and channels with that radio's. Go on only if this file is this radio's own backup.
-          This radio's ID is <strong class="mono">{I.restoreConfirmUid}</strong> (Ferrite shows it under About).
+          This radio's ID is <strong class="mono">{I.restoreConfirmUid}</strong> (Cementite shows it under About).
         </p>
         <label class="check">Type this radio's ID: <input class="mono" type="text" autocomplete="off" spellcheck="false" aria-label="This radio's ID" bind:value={I.restoreTyped} /></label>
       </div>
@@ -118,7 +118,7 @@
         <button class="btn primary" disabled={!!I.restoreBlock || I.running} onclick={() => I.restore()}>Back to stock</button>
       </div>
     {/if}
-    {#if I.restoreSummary}<p class="sub">{kb(I.restoreSummary.bytes)} of Ferrite's storage to write back.</p>{/if}
+    {#if I.restoreSummary}<p class="sub">{kb(I.restoreSummary.bytes)} of Cementite's storage to write back.</p>{/if}
     {#if I.restoreStep === "running"}
       <div class="progress-box" role="region" aria-label="Progress" aria-live="polite">
         <p>{I.message}</p>
@@ -130,7 +130,7 @@
     {#if I.restoreStep !== "running" && I.restoreStep !== "done"}
       <div class="row" data-k="via-restorer">
         <button class="btn" class:primary={I.restoreNoFerrite} disabled={!!I.restoreBlock || I.running || !I.connected || !I.restorerFile} onclick={() => I.restore(true)}>Start from the bootloader</button>
-        <span class="sub">Not running Ferrite: turn the radio off and on when Console asks.{#if !I.restorerFile} (This copy of Console has no restorer image.){/if}</span>
+        <span class="sub">Not running Cementite: turn the radio off and on when Console asks.{#if !I.restorerFile} (This copy of Console has no restorer image.){/if}</span>
       </div>
     {/if}
     <!-- BACKUP-8.1: stock alone only over ranges all written and read back, with stock already going in. -->
@@ -144,7 +144,7 @@
       </div>
     {:else if I.restoreStep === "failed" && I.restoreWrote}
       <div class="banner warn" data-k="restore-again">
-        <p>Part of your stock data is written, but not all of it was written and checked. Start Back to stock again: it writes and checks everything again from your backup. If the radio doesn't start Ferrite, use “Start from the bootloader”.</p>
+        <p>Part of your stock data is written, but not all of it was written and checked. Start Back to stock again: it writes and checks everything again from your backup. If the radio doesn't start Cementite, use “Start from the bootloader”.</p>
       </div>
     {/if}
     {#if I.restoreStep === "done"}

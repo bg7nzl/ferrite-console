@@ -26,7 +26,7 @@
 
   const names = ["Connect", "Back up", "Install", "Done"];
   const step = $derived(I.installStep === "done" ? 4 : I.installStep !== "idle" || I.unlocked ? 3 : I.connected || I.backupStep !== "idle" ? 2 : 1);
-  /** Console's usual connection (the top bar) holds the radio: it runs Ferrite already. */
+  /** Console's usual connection (the top bar) holds the radio: it runs Cementite already. */
   const elsewhere = $derived(!I.connected && radio.phase !== "idle" && radio.phase !== "updating");
   const cableOk = $derived(radio.available().cable === true);
 
@@ -49,7 +49,7 @@
     onclose();
     location.hash = "#/firmware";
   }
-  /** The backup found Ferrite: the cable goes to Update, which sends Ferrite through the bootloader (ferrite#421). */
+  /** The backup found Cementite: the cable goes to Update, which sends Cementite through the bootloader (ferrite#421). */
   function updateInstead() {
     const t = I.handToUpdate();
     if (!t) return;
@@ -74,7 +74,7 @@
 {#snippet connect(again: boolean, cancel: boolean)}
   {#if elsewhere}
     <div class="note" role="status">
-      <p><strong>This radio already runs Ferrite: use Update.</strong> Console is connected to it through the top bar.</p>
+      <p><strong>This radio already runs Cementite: use Update.</strong> Console is connected to it through the top bar.</p>
       <div class="row">
         <button class="btn quiet" onclick={() => radio.disconnect()}>Disconnect</button>
         <button class="btn primary" onclick={toUpdate}>Go to Update</button>
@@ -118,7 +118,7 @@
 <div class="overlay">
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="inst-title">
     <div class="top">
-      <h2 id="inst-title">Install Ferrite</h2>
+      <h2 id="inst-title">Install Cementite</h2>
       {#if !I.running}<button class="btn quiet x" aria-label="Close" onclick={close}>✕</button>{/if}
     </div>
     <ol class="steps" aria-label="Steps">
@@ -131,7 +131,7 @@
       <div class="ask" role="dialog" aria-modal="true" aria-labelledby="skip-title">
         <div class="ask-box">
           <h3 id="skip-title">Skip the backup?</h3>
-          <p>Without a saved backup there is no way back to this radio's stock firmware, channels, or menu icons. The install does not erase calibration, but you will have nothing to restore from. A phone update waiting in the radio also can't be seen, and the bootloader may flash it over Ferrite. If you are not sure, keep the backup.</p>
+          <p>Without a saved backup there is no way back to this radio's stock firmware, channels, or menu icons. The install does not erase calibration, but you will have nothing to restore from. A phone update waiting in the radio also can't be seen, and the bootloader may flash it over Cementite. If you are not sure, keep the backup.</p>
           <div class="row">
             <button class="btn quiet" onclick={() => (skipAsk = false)}>Keep the backup</button>
             <button class="btn danger" onclick={() => { skipAsk = false; I.skipBackupNow(); }}>Skip it anyway</button>
@@ -143,7 +143,7 @@
     {#if step === 1}
       <h3>Connect the radio</h3>
       <ul class="notes">
-        <li>Ferrite runs on the Radtel RT-950 Pro, and radios built on the same hardware.</li>
+        <li>Cementite runs on the Radtel RT-950 Pro, and radios built on the same hardware.</li>
         <li>Plug in the programming cable and turn the radio on. It can still run its stock firmware: that's what Install is for.</li>
         <li>Console first backs up the radio's whole flash. Nothing is written until you have saved that file, unless you skip the backup.</li>
         <li data-k="install-charge"><strong>Charge the radio to over 50% first.</strong> Console can't read the battery of a radio on its stock firmware, and an install that stops part way can leave it without working firmware.</li>
@@ -166,11 +166,11 @@
         {@render progress()}
       {:else if I.backupStep === "failed" && I.ferriteOnRadio && I.connected}
         <div class="note" role="status" data-k="ferrite-on-radio">
-          <p><strong>This radio already runs Ferrite: update it instead.</strong> Install is for a radio on its stock firmware.</p>
-          <p class="sub">Console's reader is on the radio now in Ferrite's place, so Update sends Ferrite again through the bootloader. Your channels and settings stay.</p>
+          <p><strong>This radio already runs Cementite: update it instead.</strong> Install is for a radio on its stock firmware.</p>
+          <p class="sub">Console's reader is on the radio now in Cementite's place, so Update sends Cementite again through the bootloader. Your channels and settings stay.</p>
           <div class="row">
             <button class="btn" onclick={close}>Cancel</button>
-            <button class="btn primary" disabled={I.running} onclick={updateInstead}>Update Ferrite</button>
+            <button class="btn primary" disabled={I.running} onclick={updateInstead}>Update Cementite</button>
           </div>
         </div>
       {:else if I.backupStep === "failed"}
@@ -205,7 +205,7 @@
               }}>Save them as a file…</button>
               {iconsNote}
             {:else}
-              not stock's: an earlier Ferrite install wrote over them (Back to stock needs them from a file)
+              not stock's: an earlier Cementite install wrote over them (Back to stock needs them from a file)
             {/if}
           </dd>
           <dt>Checked</dt>
@@ -217,7 +217,7 @@
         </dl>
         {#if I.check.pending_update}
           <div class="note warn-box" role="alert">
-            A stock phone or Bluetooth update is waiting in this radio. Ferrite can't be installed over it. Keep this backup, let stock finish or clear that update, then back up again.
+            A stock phone or Bluetooth update is waiting in this radio. Cementite can't be installed over it. Keep this backup, let stock finish or clear that update, then back up again.
           </div>
         {/if}
         <div class="save" role="group" aria-label="Save the backup">
@@ -243,7 +243,7 @@
         <p class="good" data-k="saved">Backup saved: {I.savedWhere}</p>
       {/if}
       {#if I.ferrite && I.ferriteCheck}
-        <p><span data-k="release">Ferrite {I.ferriteCheck.version ?? "(no version)"}</span>{#if I.ferriteSource === "bundled"}<span class="sub">, {I.ferriteFromFeed ? "downloaded from ferritefw.dev" : "included with Console"}, checksum checked</span>{:else}<span class="sub">, from {I.ferrite.name}</span>{/if}</p>
+        <p><span data-k="release">Cementite {I.ferriteCheck.version ?? "(no version)"}</span>{#if I.ferriteSource === "bundled"}<span class="sub">, {I.ferriteFromFeed ? "downloaded from ferritefw.dev" : "included with Console"}, checksum checked</span>{:else}<span class="sub">, from {I.ferrite.name}</span>{/if}</p>
         <!-- A bad signature is also in the image's problems (the install block says it). -->
         {#if I.ferriteSignature && I.ferriteSignature.kind !== "bad"}
           <p class="sub" data-k="signature">{signatureText(I.ferriteSignature)}</p>
@@ -257,7 +257,7 @@
       {:else if I.icons && !I.iconsStock}
         <p class="sub" data-k="ssb">SSB: the radio keeps what it has. To add it, use Firmware › Add SSB after the install.</p>
       {:else}
-        <p class="sub" data-k="ssb">No SSB patch found on the radio. Ferrite installs without it, so USB, LSB and CW stay hidden. You can add them later in Firmware › Add SSB, with your stock .BTF file.</p>
+        <p class="sub" data-k="ssb">No SSB patch found on the radio. Cementite installs without it, so USB, LSB and CW stay hidden. You can add them later in Firmware › Add SSB, with your stock .BTF file.</p>
       {/if}
       {#if I.installStep === "idle"}
         {#if I.installBlock}
@@ -266,14 +266,14 @@
           <ul class="notes">
             <li>About a minute. Keep the cable in and don't transmit.</li>
             <li>Calibration and the bootloader's update area are never written.</li>
-            <li>Ferrite then starts, sets up its storage and opens its first-run setup.</li>
+            <li>Cementite then starts, sets up its storage and opens its first-run setup.</li>
           </ul>
         {/if}
         {#if elsewhere}{@render connect(true, false)}{/if}
         <div class="row">
           <button class="btn" onclick={close}>Cancel</button>
           {#if I.connected || elsewhere}
-            <button class="btn primary" disabled={!!I.installBlock || I.running} onclick={() => I.install()}>Install Ferrite</button>
+            <button class="btn primary" disabled={!!I.installBlock || I.running} onclick={() => I.install()}>Install Cementite</button>
           {:else}
             <!-- The cable was let go (unplugged, or the wizard closed): connect again here, then Install. -->
             {#if bridge}<button class="btn" disabled={radio.phase !== "idle"} onclick={() => I.connect("bridge")}>Bridge</button>{/if}
@@ -294,7 +294,7 @@
             {:else}
               <li>The radio is most likely waiting in its bootloader (a blank screen). That's safe: calibration and your backup are untouched.</li>
             {/if}
-            <li>Keep the cable in and press Try again: Console sends Ferrite again.</li>
+            <li>Keep the cable in and press Try again: Console sends Cementite again.</li>
             <li>If the radio doesn't answer, turn it off, hold the two lower side keys and turn it on, then try again.</li>
           </ul>
           {#if I.connected}
@@ -312,7 +312,7 @@
     {:else}
       <div class="done" role="region" aria-label="Installed">
         <p class="big">Done</p>
-        <p>{I.installed ? `The radio runs Ferrite ${I.installed}.` : "The radio restarts into Ferrite. Finish the setup on the radio."}</p>
+        <p>{I.installed ? `The radio runs Cementite ${I.installed}.` : "The radio restarts into Cementite. Finish the setup on the radio."}</p>
         {#if radio.phase === "connected"}<p class="sub">Console is connected to it as usual.</p>{/if}
       </div>
       <ul class="notes">
@@ -322,7 +322,7 @@
         {:else}
           <li>Keep your backup file safe. It's the way back (Firmware › Back to stock).</li>
         {/if}
-        <li>The user guide covers every screen and key: <a href="https://manual.ferritefw.dev" target="_blank" rel="noopener">manual.ferritefw.dev ↗</a></li>
+        <li>The Ferrite user guide covers the radio's screens and keys: <a href="https://manual.ferritefw.dev" target="_blank" rel="noopener">manual.ferritefw.dev ↗</a></li>
       </ul>
       <div class="row">
         <button class="btn" onclick={close}>Close</button>

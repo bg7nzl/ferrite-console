@@ -123,7 +123,7 @@ abstract class ListEditor<T> {
   async readRadio(): Promise<T[]> {
     const link = radio.connectedLink;
     if (!link) throw new Error("Connect to a radio first.");
-    if (!this.supported) throw new Error(`This radio's firmware has no ${this.noun} over the link: update Ferrite.`);
+    if (!this.supported) throw new Error(`This radio's firmware has no ${this.noun} over the link: update Cementite.`);
     radio.busy = `Reading ${this.noun}`;
     this.busy = `Reading ${this.noun}`;
     try {

@@ -86,7 +86,7 @@ const pickImage = (page: Page, name: string, btf: Buffer) => pickFile(page, name
 const fact = (page: Page, k: string) => page.locator(`[data-k="${k}"]`);
 /** The page's button: "Install again…" when the radio already has that version (the e2e build bundles one). */
 const updateButton = (page: Page) => page.getByRole("button", { name: /^(Update|Install again)…$/ });
-const wizard = (page: Page) => page.getByRole("dialog", { name: "Update Ferrite" });
+const wizard = (page: Page) => page.getByRole("dialog", { name: "Update Cementite" });
 /** The page's Update button, after its power-cycle box when a radio on 0.9.4 or earlier asks for one (the simulator
  * says v0.9.4 until the release). */
 async function pressUpdate(page: Page) {
@@ -123,7 +123,7 @@ test("firmware: a whole update through the fake bootloader, then connected again
   await expect(fact(page, "version")).toHaveText("v9.8.7");
   await expect(fact(page, "blocks")).toHaveText("24");
   // No .minisig: someone's own build, allowed.
-  await expect(fact(page, "signature")).toHaveText("Not signed: not a Ferrite release");
+  await expect(fact(page, "signature")).toHaveText("Not signed: not a Cementite release");
   await shot(page, info, "60-firmware-checked");
 
   await pressUpdate(page);
@@ -178,7 +178,7 @@ test("firmware: Add SSB on a radio without the patch: a file with none, and one 
   const raw = readFileSync(new URL("../../core/tests/fixtures/ssb-synthetic.bin", import.meta.url));
   const packed = Buffer.concat([raw.subarray(0, 0x400), Buffer.alloc(0x400), raw.subarray(0x400)]);
   await pick("RT_950Pro_test.BTF", Buffer.concat([packed, Buffer.alloc((1024 - (packed.length % 1024)) % 1024, 0xff)]));
-  await expect(card.locator('[data-k="ssb-error"]')).toContainText("not the one Ferrite knows");
+  await expect(card.locator('[data-k="ssb-error"]')).toContainText("not the one Cementite knows");
   await expect(card.locator('[data-k="ssb-held"]')).toContainText("no SSB yet");
 });
 
@@ -192,7 +192,7 @@ test("firmware: a radio older than the bundled release gets a link to Update in 
   await expect(link).toHaveText("v9.8.7 available");
   await expect(link).toHaveAttribute("href", "#/firmware");
   await link.click();
-  await expect(page.getByRole("heading", { name: "Update Ferrite" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Update Cementite" })).toBeVisible();
   await disconnect(page);
   bundled = "v0.0.1"; // older than any radio: nothing to say
   await page.reload();
@@ -233,7 +233,7 @@ test("firmware: files the checks refuse can't be installed; a bare .btf isn't ta
   const refused = page.getByRole("alert", { name: "File refused" });
 
   await pickImage(page, "stock.btf", testBtf(8, { ferrite: false }));
-  await expect(refused).toContainText("not a Ferrite image");
+  await expect(refused).toContainText("not a Cementite image");
   await expect(updateButton(page)).toBeDisabled();
 
   await pickImage(page, "broken.btf", testBtf(8, { tag: false }));
@@ -247,7 +247,7 @@ test("firmware: files the checks refuse can't be installed; a bare .btf isn't ta
   // release, and for SSB): the message names where each goes. Even a good Ferrite image.
   const err = page.getByRole("alert", { name: "Update error" });
   await pickFile(page, "ferrite-test.btf", testBtf(8));
-  await expect(err).toContainText("Update installs only a Ferrite update file (.ffw)");
+  await expect(err).toContainText("Update installs only a Cementite update file (.ffw)");
   await expect(err).toContainText("Back to stock");
   await expect(err).toContainText("Add SSB");
   await expect(fact(page, "version")).toHaveCount(0); // never checked, never taken: Update offers only the bundled release
@@ -257,7 +257,7 @@ test("firmware: files the checks refuse can't be installed; a bare .btf isn't ta
 
   // Not a firmware file at all: refused before the checks.
   await pickFile(page, "ferrite.bin", testBtf(8));
-  await expect(err).toContainText("not a Ferrite update file (.ffw)");
+  await expect(err).toContainText("not a Cementite update file (.ffw)");
 });
 
 test("firmware: a refused block leaves the radio in the bootloader; Resume finishes without REBOOT", async ({ page }, info) => {
@@ -336,7 +336,7 @@ test("firmware: a .ffw: unsigned only with the developer option; the image, then
   await expect(page.getByRole("alert", { name: "Update error" })).toContainText("unsigned");
   await page.getByLabel("Allow unsigned files").check();
   await expect(fact(page, "version")).toHaveText("v9.8.7");
-  await expect(fact(page, "signature")).toHaveText("Not signed: not a Ferrite release");
+  await expect(fact(page, "signature")).toHaveText("Not signed: not a Cementite release");
   await expect(fact(page, "parts")).toContainText("text-en.bin");
   await shot(page, info, "63-firmware-ffw-checked");
   await update(page);
@@ -490,6 +490,6 @@ test("firmware: a newer Console out does not hold Update; the latest Console has
   await page.reload();
   await closeWelcome(page);
   await connect(page);
-  await expect(page.getByRole("heading", { name: "Update Ferrite" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Update Cementite" })).toBeVisible();
   await expect(held).toHaveCount(0);
 });

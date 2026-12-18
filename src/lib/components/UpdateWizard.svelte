@@ -75,7 +75,7 @@
 
 <div class="overlay">
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="upd-title">
-    <h2 id="upd-title">Update Ferrite</h2>
+    <h2 id="upd-title">Update Cementite</h2>
     <ol class="steps" aria-label="Steps">
       {#each ["Check", "Update", "Done"] as name, i (name)}
         <li class:on={step === i + 1} class:past={step > i + 1}>{name}</li>
@@ -144,7 +144,7 @@
         <p class="warn">Keep the cable in until this says done.</p>
         {#if videoOk && !videoSkipped && videos.playable && videos.update}
           <figure class="feature" data-k="update-video">
-            <video src={videos.mp4(videos.update)} poster={videos.poster(videos.update)} autoplay muted loop playsinline controls onerror={() => (videoOk = false)} aria-label="While you wait: a Ferrite feature"></video>
+            <video src={videos.mp4(videos.update)} poster={videos.poster(videos.update)} autoplay muted loop playsinline controls onerror={() => (videoOk = false)} aria-label="While you wait: a Cementite feature"></video>
             <figcaption>While you wait <button class="link" onclick={() => (videoSkipped = true)}>Hide</button></figcaption>
           </figure>
         {/if}

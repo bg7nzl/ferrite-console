@@ -269,7 +269,7 @@ export async function openFile(file: { name: string; bytes: Uint8Array }): Promi
   } else {
     const text = new TextDecoder().decode(file.bytes);
     const p = partOf(text);
-    if (!p) throw new Error(`${file.name}: not a Ferrite codeplug (.ferrite) or a Console backup (.json).`);
+    if (!p) throw new Error(`${file.name}: not a Cementite codeplug (.ferrite) or a Console backup (.json).`);
     parts = { [p]: text };
     order = [p];
   }

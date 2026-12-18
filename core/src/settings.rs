@@ -1491,7 +1491,7 @@ pub fn codeplug_part(rec: &[u8], ex: &Extras, saved: &str, radio: BTreeMap<Strin
 
 /// A backup file back to its record (and terminal-backed values), or why not.
 pub fn restore(text: &str) -> Result<(Vec<u8>, Backup), String> {
-    let mut b: Backup = serde_json::from_str(text).map_err(|e| format!("not a Ferrite Console settings backup: {e}"))?;
+    let mut b: Backup = serde_json::from_str(text).map_err(|e| format!("not a Cementite Console settings backup: {e}"))?;
     if b.format != BACKUP_FORMAT {
         return Err(format!("not a settings backup (format {:?})", b.format));
     }

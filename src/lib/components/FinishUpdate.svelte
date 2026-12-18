@@ -50,7 +50,7 @@
         </p>
       {:else}
         <p>
-          The radio runs Ferrite {radio.info?.firmware ?? ""}, which keeps its data in a new layout{l ? ` (layout ${l.firmware})` : ""}. Your channels, zones, settings
+          The radio runs Cementite {radio.info?.firmware ?? ""}, which keeps its data in a new layout{l ? ` (layout ${l.firmware})` : ""}. Your channels, zones, settings
           and lists are still in the old one{l && l.chip !== l.firmware ? ` (layout ${l.chip})` : ""}, untouched: the radio waits on its "Finish the update" page.
         </p>
       {/if}

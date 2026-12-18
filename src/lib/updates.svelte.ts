@@ -7,7 +7,7 @@ import { olderThan } from "./version";
 import { isFeed, newerIn, type Feed } from "./feed";
 import { CONSOLE_VERSION } from "./codeplug.svelte";
 
-export const UPDATES_ON = true;
+export const UPDATES_ON = false;
 
 /** UPD-25: the feed naming the latest Ferrite (and Console), served with CORS so the web build can read it too. */
 export const FEED = "https://ferritefw.dev/releases/latest.json";

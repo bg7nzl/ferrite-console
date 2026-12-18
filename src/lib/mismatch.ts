@@ -11,10 +11,10 @@ export function mismatch(theirs: number, ours: number, firmware: string, console
   if (theirs === ours) return null;
   const fw = firmware.trim() || "unknown";
   if (olderThan(consoleVersion, firmware)) {
-    return { radioOld: false, text: `This radio runs Ferrite ${fw}, newer than this Console understands. Update Console to use it.` };
+    return { radioOld: false, text: `This radio runs Cementite ${fw}, newer than this Console understands. Update Console to use it.` };
   }
   return {
     radioOld: true,
-    text: `This radio runs Ferrite ${fw}, too old for this Console. Update the radio to use it here: until then Console can only update it.`,
+    text: `This radio runs Cementite ${fw}, too old for this Console. Update the radio to use it here: until then Console can only update it.`,
   };
 }

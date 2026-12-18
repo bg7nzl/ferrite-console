@@ -44,8 +44,8 @@ export function newerIn(f: Feed | null, than: string, _consoleVersion: string): 
  */
 export function releaseProblem(signed: string, claimed: string, fromFeed: boolean, bundled: string): string {
   const src = fromFeed ? "the update feed" : "Console's release manifest";
-  if (!sameVersion(signed, claimed)) return `The signed file is Ferrite ${signed || "(no version)"}, not the ${claimed} ${src} names: Console won't use it.`;
-  if (fromFeed && bundled && !olderThan(bundled, signed)) return `Ferrite ${signed} from the update feed isn't newer than the ${bundled} Console carries: Console won't use it.`;
+  if (!sameVersion(signed, claimed)) return `The signed file is Cementite ${signed || "(no version)"}, not the ${claimed} ${src} names: Console won't use it.`;
+  if (fromFeed && bundled && !olderThan(bundled, signed)) return `Cementite ${signed} from the update feed isn't newer than the ${bundled} Console carries: Console won't use it.`;
   return "";
 }
 
@@ -56,6 +56,6 @@ export function releaseProblem(signed: string, claimed: string, fromFeed: boolea
 export function downgrade(file: string, running: string, byHand: boolean): { refuse: string } | { note: string } | null {
   if (!file || !running || !olderThan(file, running)) return null;
   return byHand
-    ? { note: `A downgrade: this file is Ferrite ${file}, older than the ${running} on the radio. Install it only if you mean to go back.` }
-    : { refuse: `The radio runs Ferrite ${running}, newer than this release (${file}). To go back on purpose, choose the file under Advanced.` };
+    ? { note: `A downgrade: this file is Cementite ${file}, older than the ${running} on the radio. Install it only if you mean to go back.` }
+    : { refuse: `The radio runs Cementite ${running}, newer than this release (${file}). To go back on purpose, choose the file under Advanced.` };
 }

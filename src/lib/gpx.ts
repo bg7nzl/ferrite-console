@@ -38,7 +38,7 @@ export function parseGpx(text: string): GpxPoint[] {
 }
 
 /** The waypoints as a GPX 1.1 file. */
-export function toGpx(points: GpxPoint[], creator = "Ferrite Console"): string {
+export function toGpx(points: GpxPoint[], creator = "Cementite Console"): string {
   const wpts = points.map((p) => `  <wpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}"><name>${escape(p.name)}</name></wpt>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="${escape(creator)}" xmlns="http://www.topografix.com/GPX/1/1">\n${wpts.join("\n")}\n</gpx>\n`;
 }

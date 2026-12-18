@@ -148,7 +148,7 @@ async function open(page: Page, picker = false, at: "install" | "restore" = "ins
   }, picker);
   if (at === "install") {
     await page.goto(`/?bridge=${encodeURIComponent(process.env.FERRITE_E2E_BRIDGE!)}#install`);
-    await expect(wizard(page).getByRole("heading", { name: "Install Ferrite" })).toBeVisible();
+    await expect(wizard(page).getByRole("heading", { name: "Install Cementite" })).toBeVisible();
     await wizard(page).getByRole("button", { name: "Bridge" }).click();
   } else {
     await page.goto(`/?bridge=${encodeURIComponent(process.env.FERRITE_E2E_BRIDGE!)}#/restore`);
@@ -160,7 +160,7 @@ async function open(page: Page, picker = false, at: "install" | "restore" = "ins
 }
 
 const card = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
-const wizard = (page: Page) => page.getByRole("dialog", { name: "Install Ferrite" });
+const wizard = (page: Page) => page.getByRole("dialog", { name: "Install Cementite" });
 /** The wizard's step on screen (Connect, Back up, Install, Done; no SSB step: decision 457). */
 const step = (page: Page) => wizard(page).locator('[aria-current="step"]');
 
@@ -176,7 +176,7 @@ test("install: back up, save, install; no SSB file asked for", async ({ page }, 
   setMode({ flash: flashPath, corrupt_every: 37, cut_every: 53, marker: "55563835" + "FF".repeat(12) }); // stock's UV85 (BACKUP-12)
   await serveRelease(page);
   await open(page);
-  await expect(page.locator('[data-k="release"]')).toContainText("Ferrite v9.8.7"); // the Install tab's Advanced
+  await expect(page.locator('[data-k="release"]')).toContainText("Cementite v9.8.7"); // the Install tab's Advanced
   await expect(step(page)).toHaveText("Back up");
   await shot(page, info, "70-install-start");
 
@@ -193,7 +193,7 @@ test("install: back up, save, install; no SSB file asked for", async ({ page }, 
   expect(dump.kinds["0"]).toBeGreaterThan(0);
   // Nothing else until the file is saved (BACKUP-2).
   await expect(step(page)).toHaveText("Back up");
-  await expect(b.getByRole("button", { name: "Install Ferrite" })).toHaveCount(0);
+  await expect(b.getByRole("button", { name: "Install Cementite" })).toHaveCount(0);
   await shot(page, info, "71-install-backup");
 
   const [dl] = await Promise.all([page.waitForEvent("download"), b.getByRole("button", { name: "Save the backup…" }).click()]);
@@ -213,9 +213,9 @@ test("install: back up, save, install; no SSB file asked for", async ({ page }, 
   await expect(step(page)).toHaveText("Install");
   await expect(b.locator('[data-k="ssb"]')).toContainText("Firmware › Add SSB");
   await expect(b.getByLabel("Stock firmware file")).toHaveCount(0);
-  await expect(b.locator('[data-k="release"]')).toHaveText("Ferrite v9.8.7");
-  await b.getByRole("button", { name: "Install Ferrite" }).click();
-  await expect(page.getByRole("region", { name: "Installed" })).toContainText("The radio runs Ferrite v", { timeout: 60_000 });
+  await expect(b.locator('[data-k="release"]')).toHaveText("Cementite v9.8.7");
+  await b.getByRole("button", { name: "Install Cementite" }).click();
+  await expect(page.getByRole("region", { name: "Installed" })).toContainText("The radio runs Cementite v", { timeout: 60_000 });
   // Done updating: the cable is Console's usual connection again, not held by Install (Alex, Oct 22).
   await expect(page.getByRole("region", { name: "Installed" })).toContainText("connected to it as usual", { timeout: 20_000 });
   await shot(page, info, "72-install-done");
@@ -256,7 +256,7 @@ test("install: skip the backup, then install with no dump", async ({ page }) => 
   await ask.getByRole("button", { name: "Keep the backup" }).click();
   await expect(ask).toHaveCount(0);
   await expect(step(page)).toHaveText("Back up");
-  await expect(b.getByRole("button", { name: "Install Ferrite" })).toHaveCount(0);
+  await expect(b.getByRole("button", { name: "Install Cementite" })).toHaveCount(0);
 
   await b.getByRole("button", { name: "Skip the backup" }).click();
   await ask.getByRole("button", { name: "Skip it anyway" }).click();
@@ -264,8 +264,8 @@ test("install: skip the backup, then install with no dump", async ({ page }) => 
   await expect(b.locator('[data-k="skipped"]')).toContainText("no saved copy");
   await expect(b.getByRole("button", { name: "Save the backup…" })).toHaveCount(0);
 
-  await b.getByRole("button", { name: "Install Ferrite" }).click();
-  await expect(page.getByRole("region", { name: "Installed" })).toContainText("The radio runs Ferrite v", { timeout: 60_000 });
+  await b.getByRole("button", { name: "Install Cementite" }).click();
+  await expect(page.getByRole("region", { name: "Installed" })).toContainText("The radio runs Cementite v", { timeout: 60_000 });
   await expect(b.locator('[data-k="no-backup"]')).toBeVisible();
 
   // The Done step put away: a skipped backup isn't carried into the next install either.
@@ -325,9 +325,9 @@ test("install: the website's release comes from the feed (ferrite#293)", async (
   await page.route("https://ferritefw.dev/releases/ferrite-9.8.7.ffw*", (route: Route) => route.fulfill({ body: ffw, contentType: "application/octet-stream" }));
   await open(page);
   await allowUnsigned(page); // the test .ffw is a local build's
-  await expect(page.locator('[data-k="release"]')).toContainText("Ferrite v9.8.7");
+  await expect(page.locator('[data-k="release"]')).toContainText("Cementite v9.8.7");
   await expect(page.locator('[data-k="release"]')).toContainText("from ferritefw.dev");
-  await expect(page.getByText("No Ferrite image")).toHaveCount(0);
+  await expect(page.getByText("No Cementite image")).toHaveCount(0);
 });
 
 test("install: no bundled release and the feed offline: said, a file still works (ferrite#293)", async ({ page }) => {
@@ -341,7 +341,7 @@ test("install: no bundled release and the feed offline: said, a file still works
   });
   await page.route("https://ferritefw.dev/releases/**", (route: Route) => route.abort());
   await open(page);
-  await expect(page.getByText("couldn't get the Ferrite release from ferritefw.dev").first()).toBeAttached();
+  await expect(page.getByText("couldn't get a Cementite release").first()).toBeAttached();
 });
 
 test("install: a refused reader says why on Back up before it is pressed (console#102)", async ({ page }) => {
@@ -435,7 +435,7 @@ test("install: a pending phone update is refused after the backup; a bad checksu
   await page.getByLabel("Saved backup").setInputFiles({ name: "saved.bin", mimeType: "application/octet-stream", buffer: chip(true) });
   await expect(w.locator('[data-k="saved"]')).toContainText("saved.bin");
   await expect(w.locator('[data-k="install-block"]')).toContainText("update is waiting");
-  await expect(w.getByRole("button", { name: "Install Ferrite" })).toBeDisabled();
+  await expect(w.getByRole("button", { name: "Install Cementite" })).toBeDisabled();
   expect(results().length).toBe(1); // the reader only
 });
 
@@ -457,9 +457,9 @@ test("install: a backup of a radio already on Ferrite offers Update, which sends
   const w = wizard(page);
   await w.getByRole("button", { name: "Back up the radio" }).click();
   const note = w.locator('[data-k="ferrite-on-radio"]');
-  await expect(note).toContainText("This radio already runs Ferrite: update it instead.", { timeout: 90_000 });
+  await expect(note).toContainText("This radio already runs Cementite: update it instead.", { timeout: 90_000 });
   await expect(w.getByRole("button", { name: "Try again" })).toHaveCount(0);
-  await note.getByRole("button", { name: "Update Ferrite" }).click();
+  await note.getByRole("button", { name: "Update Cementite" }).click();
   await expect(w).toHaveCount(0);
   await expect(page).toHaveURL(/#\/firmware$/);
   await expect(page.locator('[data-k="after"]')).toContainText("v", { timeout: 60_000 });

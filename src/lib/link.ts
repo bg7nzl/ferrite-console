@@ -49,7 +49,7 @@ const twiceOk = (ty: number, payload: Uint8Array) =>
 /** Asked every few hundred ms while Live View runs: logged only when they fail. */
 const quiet = (ty: number) => ty === P.msg.UI || ty === P.msg.STATE;
 
-export const CLIENT_NAME = "Ferrite Console";
+export const CLIENT_NAME = "Cementite Console";
 
 /** The rates Console raises the cable to with High speed on, best first (LINK-13.3, decision 408). */
 export const cableFastRates = (): number[] => P.timing.cable_fast_rates;
@@ -73,7 +73,7 @@ export class LayoutPending extends Error {
     super(
       layouts.chip === 255
         ? "The radio's channels and settings are part way through a move: finish the update first (the banner at the top)."
-        : `The radio's channels and settings are waiting in the old layout (layout ${layouts.chip}): finish the update first (the banner at the top, or Update Ferrite).`,
+        : `The radio's channels and settings are waiting in the old layout (layout ${layouts.chip}): finish the update first (the banner at the top, or Update Cementite).`,
     );
   }
 }

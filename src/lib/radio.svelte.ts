@@ -328,7 +328,7 @@ class Radio {
         // reaches it, finds Ferrite, and offers Update from there.
         if (e instanceof TimeoutError && t.kind === "cable")
           throw new TimeoutError(
-            `${e.message} Check it's on and the cable is in. If it runs Ferrite and still won't answer, use Install: its backup step reaches the radio through the bootloader, and then offers Update.`,
+            `${e.message} Check it's on and the cable is in. If it runs Cementite and still won't answer, use Install: its backup step reaches the radio through the bootloader, and then offers Update.`,
           );
         throw e;
       }

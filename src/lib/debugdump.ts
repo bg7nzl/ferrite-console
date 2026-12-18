@@ -48,7 +48,7 @@ export function debugText(report?: string[]): string {
   const c = channels;
   const w = c.write;
   const lines = [
-    `Ferrite Console ${CONSOLE_VERSION} (${isTauri() ? "desktop app" : "web"}), saved ${new Date().toISOString()}`,
+    `Cementite Console ${CONSOLE_VERSION} (${isTauri() ? "desktop app" : "web"}), saved ${new Date().toISOString()}`,
     `platform: ${navigator.userAgent}`,
     "",
     "== connection",

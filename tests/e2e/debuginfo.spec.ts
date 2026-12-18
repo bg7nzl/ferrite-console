@@ -18,7 +18,7 @@ test("debug info: version, connection, the link's log", async ({ page }) => {
   const path = join(shotsDir(), `debug-${Date.now()}.txt`);
   await d.saveAs(path);
   const text = readFileSync(path, "utf8");
-  expect(text).toMatch(/^Ferrite Console \d+\.\d+\.\d+ \(web\)/);
+  expect(text).toMatch(/^Cementite Console \d+\.\d+\.\d+ \(web\)/);
   expect(text).toContain("== connection");
   expect(text).toMatch(/phase connected, cable Bridge/);
   expect(text).toMatch(/radio as read: \d+ channels, \d+ zones/);

@@ -19,10 +19,10 @@ test("install from stock: back up the whole radio, save it, install Ferrite", as
 
   await noSaveDialog(page); // the backup is saved as a download the test keeps
   await page.goto(`/?bridge=${encodeURIComponent(process.env.FERRITE_E2E_BRIDGE!)}#install`);
-  const wizard = page.getByRole("dialog", { name: "Install Ferrite" });
-  await expect(wizard.getByRole("heading", { name: "Install Ferrite" })).toBeVisible();
+  const wizard = page.getByRole("dialog", { name: "Install Cementite" });
+  await expect(wizard.getByRole("heading", { name: "Install Cementite" })).toBeVisible();
   await allowUnsigned(page);
-  await page.getByLabel("Ferrite file").setInputFiles(image); // the Install tab's Advanced: a file, not the bundled release
+  await page.getByLabel("Cementite file").setInputFiles(image); // the Install tab's Advanced: a file, not the bundled release
   // A development build of Console bundles no reader (the image that reads the flash for the backup): the one
   // FERRITE_RADIO_READER names, else ferrite's own (tools/mkbtf.sh reader), under the same Advanced.
   const reader = process.env.FERRITE_RADIO_READER ?? join(ferriteDir, "target", "ferrite-reader.btf");
@@ -71,10 +71,10 @@ test("install from stock: back up the whole radio, save it, install Ferrite", as
   if (existsSync(nicfwMark())) await expect(ssb).toContainText("No SSB patch found on the radio");
   else await expect(ssb).toContainText("Found the SSB patch on the radio");
 
-  await wizard.getByRole("button", { name: "Install Ferrite" }).click();
+  await wizard.getByRole("button", { name: "Install Cementite" }).click();
   const done = page.getByRole("region", { name: "Installed" });
   await byHand(done, 20 * 60_000);
-  await expect(done).toContainText("The radio runs Ferrite v", { timeout: 15 * 60_000 });
+  await expect(done).toContainText("The radio runs Cementite v", { timeout: 15 * 60_000 });
   await expect(done).toContainText("connected to it as usual", { timeout: 60_000 });
   writeFileSync(stockMark(), "installed"); // Ferrite again, on stock's data until stage 85 restores the run's
   await shot(page, info, "72-install-done");

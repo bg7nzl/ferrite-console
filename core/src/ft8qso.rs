@@ -218,7 +218,7 @@ pub fn adif(newest_first: &[Qso]) -> Result<String, String> {
     if newest_first.iter().any(|q| q.mode > 1) {
         return Err("Export needs every record set to FT8 or FT4.".into());
     }
-    let mut out = String::from("ADIF export from Ferrite Console\n<ADIF_VER:5>3.1.4\n<PROGRAMID:7>Ferrite\n<EOH>\n\n");
+    let mut out = String::from("ADIF export from Cementite Console\n<ADIF_VER:5>3.1.4\n<PROGRAMID:9>Cementite\n<EOH>\n\n");
     for q in newest_first.iter().rev() {
         tag(&mut out, "CALL", &q.peer_call);
         tag(&mut out, "STATION_CALLSIGN", &q.my_call);

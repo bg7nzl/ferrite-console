@@ -69,7 +69,7 @@ test("tabs: APRS and Firmware switch pages, and old addresses land on their tab"
   // the sidebar's Firmware opens Update; Install and Back to stock are its tabs
   await nav.getByRole("link", { name: "Firmware" }).click();
   await expect(tabs("Firmware").getByRole("tab", { name: "Update" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("heading", { name: "Update Ferrite", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Update Cementite", exact: true })).toBeVisible();
   await tabs("Firmware").getByRole("tab", { name: "Back to stock" }).click();
   await expect(page.getByRole("heading", { name: "Back to stock", exact: true })).toBeVisible();
   await expect(tabs("APRS")).toHaveCount(0);
@@ -77,7 +77,7 @@ test("tabs: APRS and Firmware switch pages, and old addresses land on their tab"
   // #/install (the old Tools item) is the Install tab
   await page.evaluate(() => (location.hash = "#/install"));
   await expect(tabs("Firmware").getByRole("tab", { name: "Install" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("heading", { name: "Install Ferrite", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Install Cementite", exact: true })).toBeVisible();
 });
 
 test("Live View panel: beside the radio on a wide window, hidden on a small one and by its switch", async ({ page }) => {

@@ -103,7 +103,7 @@
     <p class="sub small">
       The picture the radio can send (MENU 0 3 7), besides its test card. A picture is cropped to fill 320 x 256. Writing goes over the cable only.
     </p>
-    {#if !writable}<div class="pg-banner warn" data-k="needs-version">Writing pictures needs Ferrite {PICTURES_FROM} or newer.</div>{/if}
+    {#if !writable}<div class="pg-banner warn" data-k="needs-version">Writing pictures needs Cementite {PICTURES_FROM} or newer.</div>{/if}
     <div class="grid">
       {#each SEND_SLOTS as k (k)}
         {@const s = slot(k)}
