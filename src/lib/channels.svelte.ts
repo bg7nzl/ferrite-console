@@ -112,10 +112,16 @@ export const writeCount = (w: { plan: Plan; home: HomeOp | null } & Pre) =>
   w.plan.ops.length + w.plan.positions.length + (w.presets?.ops.length ?? 0) + (w.presets?.skips.length ?? 0) + (w.home ? 1 : 0);
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-/** JSON with keys sorted: the core's objects come with keys in either struct or sorted order. */
+/** JSON with keys sorted: the core's objects come with keys in either struct or sorted order. `name_ref` is an
+ *  internal v3 pool pointer that changes on a rewrite (and an edited name has none until read back): it is not
+ *  part of what the table shows or what the radio's read back is checked against. */
 const canon = (v: unknown): string =>
-  JSON.stringify(v, (_k, x) =>
-    x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x,
+  JSON.stringify(v, (k, x) =>
+    k === "name_ref"
+      ? undefined
+      : x && typeof x === "object" && !Array.isArray(x)
+        ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]]))
+        : x,
   );
 const sameJson = (a: unknown, b: unknown) => canon(a) === canon(b);
 /** A preset's record as the diff compares it: its fields, not its place in the list or where it was read. */
@@ -128,7 +134,14 @@ const presetFields = (p: Preset | undefined) => p && { ...presetRecord(p), skips
 function readBackDiff(back: ChannelSet, want: ChannelSet): string {
   const out: string[] = [];
   const fields = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined) =>
-    a && b ? Object.keys({ ...a, ...b }).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).map((k) => `${k} ${JSON.stringify(a[k])}->${JSON.stringify(b[k])}`).join(", ") : a ? "missing in the table" : "missing on the radio";
+    a && b
+      ? Object.keys({ ...a, ...b })
+          .filter((k) => k !== "name_ref" && JSON.stringify(a[k]) !== JSON.stringify(b[k]))
+          .map((k) => `${k} ${JSON.stringify(a[k])}->${JSON.stringify(b[k])}`)
+          .join(", ")
+      : a
+        ? "missing in the table"
+        : "missing on the radio";
   const by = <T extends { number: number }>(xs: T[]) => new Map(xs.map((x) => [x.number, x]));
   for (const [what, a, b] of [["zone", by(back.zones), by(want.zones)], ["channel", by(back.channels), by(want.channels)]] as const) {
     const nums = [...new Set([...a.keys(), ...b.keys()])].sort((x, y) => x - y);
