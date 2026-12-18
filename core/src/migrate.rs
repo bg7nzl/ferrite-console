@@ -661,9 +661,9 @@ mod tests {
 
         // The rest on layout 2's map, with the firmware's own rings.
         let f = Flash::new(SimFlash::new());
-        let heard = Ring::new(v2::HEARD.start, v2::HEARD.end, logs::HEARD_END);
-        let msgs = Ring::new(v2::MESSAGES.start, v2::MESSAGES.end, logs::MSG_END);
-        let events = Ring::new(v2::EVENT_LOG.start, v2::EVENT_LOG.end, logs::EVENT_END);
+        let heard = Ring::<128, 31>::new(v2::HEARD.start, v2::HEARD.end, logs::HEARD_END);
+        let msgs = Ring::<128, 31>::new(v2::MESSAGES.start, v2::MESSAGES.end, logs::MSG_END);
+        let events = Ring::<128, 31>::new(v2::EVENT_LOG.start, v2::EVENT_LOG.end, logs::EVENT_END);
         for i in 0..300 {
             let mut r = logs::heard_rec(&logs::heard_job(&station(i)), 1_800_000_000 + i, true);
             block(heard.append(&f, &mut r)).unwrap();

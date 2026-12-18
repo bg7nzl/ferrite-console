@@ -88,7 +88,7 @@ export type Protocol = {
   msg: Record<"HELLO" | "INFO" | "AUTH" | "READ" | "WRITE" | "DELETE" | "BEGIN" | "END" | "SLOT" | "BAUD" | "REBOOT" | "KEY" | "CMD" | "MORE" | "UI" | "READ_MANY" | "WRITE_MANY" | "USED" | "LOG_READ" | "SUBSCRIBE" | "EVENT" | "HEARD" | "MSGS" | "MSG_SEND" | "MSG_STOP" | "MSG_DELETE" | "MSG_READ" | "AUDIO" | "AUDIO_DATA" | "DATA_READ" | "DATA_WRITE" | "CLOCK" | "STATE" | "TUNE" | "BEACON" | "SSB_WRITE", number>;
   /** LINK-59: `DATA_READ`'s ops and its most bytes, and the erase unit. */
   data: { READ: number; CRC: number; READ_MAX: number; SECTOR: number };
-  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "PAGER_NAME" | "FTX_QSO" | "FT8_CFG" | "NAME_POOL" | "FONT_PACK" | "NAME_MARK", number>;
+  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "PAGER_NAME" | "FTX_QSO" | "FT8_CFG" | "FTX_LOG" | "NAME_POOL" | "FONT_PACK" | "NAME_MARK", number>;
   /** The link protocol this Console speaks (decision 385: 1 until Ferrite 0.9; a radio on another is only updated). */
   protocol: number;
   /** LINK-35.2: HELLO's capability bits (only what differs by build or session). */
@@ -824,6 +824,29 @@ export type FtxCfg = {
 export const ftxCfgRecord = (c: FtxCfg): Uint8Array => wasm.ft8_cfg_record(js(c));
 export const ftxCfgFromRecord = (rec: Uint8Array): FtxCfg | null => JSON.parse(wasm.ft8_cfg_from_record(rec));
 export const ftxCfgCheck = (c: FtxCfg): string => wasm.ft8_cfg_check(js(c));
+
+/** One FTX decoder log row (`what::FTX_LOG`): index 0 is the newest. */
+export type FtxLogEntry = {
+  index: number;
+  utc_slot: number;
+  is_rx: boolean;
+  /** 0 FT8, 1 FT4. */
+  mode: number;
+  /** Dial frequency, Hz. */
+  freq: number;
+  /** Milliseconds. */
+  dt: number;
+  /** Audio offset, Hz. */
+  offset: number;
+  text: string;
+};
+export type FtxLogStatus = { held: number; lost: number; capacity: number };
+export type FtxLogPage = { next: number; records: FtxLogEntry[] };
+export const ftxLogFromRecord = (index: number, rec: Uint8Array): FtxLogEntry | null => JSON.parse(wasm.ftx_decode_record(index, rec));
+export const parseFtxLogPage = (rest: Uint8Array): FtxLogPage | null => JSON.parse(wasm.parse_ftx_decode_page(rest));
+export const parseFtxLogStatus = (rec: Uint8Array): FtxLogStatus | null => JSON.parse(wasm.ftx_decode_status(rec));
+export const ftxLogCsv = (records: FtxLogEntry[]): string => wasm.ftx_decode_csv(js(records));
+export const ftxLogJson = (records: FtxLogEntry[]): string => wasm.ftx_decode_json(js(records));
 
 // Live View from the radio's UI events (core/src/liveview.rs, LINK-47, LINK-48).
 export const LiveClient = wasm.LiveClient;

@@ -22,6 +22,7 @@
 //! - [`aprs_settings`]: the APRS record as MENU 0 5 shows it (LINK-43), changed and checked as the settings are.
 //! - [`log`]: the event log (`LOG_READ`, LINK-42) for the Activity Log.
 //! - [`lists`]: the quick messages, waypoints and DTMF memories over the link (LINK-54 – LINK-56).
+//! - [`ftxdecode`]: the FTX decoder log (`what::FTX_LOG`), read only, with CSV and JSON exports.
 //! - [`liveview`]: Live View from the radio's compact UI events (LINK-47, LINK-48), for Bluetooth.
 //! - [`migrate`]: an update's move of the radio's data to another SPI flash layout (LINK-59 – LINK-62): the PC's
 //!   copy, layout 2 to 3, and the raw writes in their safe order.
@@ -60,6 +61,7 @@ pub mod keys;
 pub mod library;
 pub mod lists;
 pub mod ft8qso;
+pub mod ftxdecode;
 pub mod liveview;
 pub mod log;
 pub mod merge;

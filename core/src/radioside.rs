@@ -40,8 +40,13 @@ pub struct MemStore {
     pub presets: RefCell<Vec<RangePreset>>,
     /// Each preset's skipped frequencies (SCAN-10, LINK-58), beside it: they move with it.
     pub preset_skips: RefCell<Vec<Vec<u32>>>,
+    /// The FTX decoder log, newest first (`what::FTX_LOG`), read over the link.
+    pub ftx_log: RefCell<Vec<ferrite_core::ftxlog::FtxLog>>,
     version: Cell<u32>,
 }
+
+/// The FTX log ring's capacity (48 sectors of 63 records, as the radio's store).
+pub const FTX_LOG_CAPACITY: u16 = 3024;
 
 impl MemStore {
     /// A write from the App (`App::pop_write`), as the radio's Storage task makes it.
@@ -174,6 +179,15 @@ impl Data for MemStore {
     fn preset_skip(&self, i: u8, j: u8) -> Option<u32> {
         let n = self.preset(i)?.skips;
         self.preset_skips.borrow().get(i as usize)?.get(j as usize).copied().filter(|_| j < n)
+    }
+    fn ftx_logs(&self) -> u16 {
+        self.ftx_log.borrow().len() as u16
+    }
+    fn ftx_log(&self, i: u16) -> Option<ferrite_core::ftxlog::FtxLog> {
+        self.ftx_log.borrow().get(i as usize).copied()
+    }
+    fn ftx_log_capacity(&self) -> u16 {
+        FTX_LOG_CAPACITY
     }
     fn request(&self, op: Op) -> bool {
         let ok = match op {

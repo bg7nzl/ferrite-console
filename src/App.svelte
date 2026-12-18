@@ -41,6 +41,7 @@
   import PagerNames from "./lib/pages/PagerNames.svelte";
   import FtxLog from "./lib/pages/FtxLog.svelte";
   import FtxSettings from "./lib/pages/FtxSettings.svelte";
+  import FtxDecode from "./lib/pages/FtxDecode.svelte";
   import { satellites } from "./lib/satellites.svelte";
   import { lists } from "./lib/lists.svelte";
   import { loadCore, P } from "./lib/core";
@@ -97,6 +98,7 @@
       name: "FTX",
       tabs: [
         { id: "ftx-records", name: "Records" },
+        { id: "ftx-decode", name: "Decoder log" },
         { id: "ftx-settings", name: "Settings" },
       ],
     },
@@ -297,6 +299,8 @@
         <PagerNames />
       {:else if page === "ftx-records"}
         <FtxLog />
+      {:else if page === "ftx-decode"}
+        <FtxDecode />
       {:else if page === "ftx-settings"}
         <FtxSettings />
       {/if}

@@ -1,7 +1,7 @@
 //! The core for the browser. Structures cross as JSON strings (the UI parses them); bytes as `Uint8Array`.
 
 use ferrite_console_core::{
-    airlines, answers, aprs, aprs_settings, arrange, channels, chirp, demo, ffw, firmware, install, keys, library, lists,
+    airlines, answers, aprs, aprs_settings, arrange, channels, chirp, demo, ffw, firmware, ftxdecode, install, keys, library, lists,
     liveview, log, migrate, plan, records, sats, session, settings, shape, signature, timing, ui, uid, wmm, zonecap,
 };
 use std::cell::RefCell;
@@ -153,7 +153,7 @@ pub fn protocol() -> String {
         "what": { "SETTINGS": what::SETTINGS, "CHANNEL": what::CHANNEL, "ZONE": what::ZONE, "PRESET": what::PRESET, "APRS": what::APRS, "POSITION": what::POSITION,
                   "QUICK": what::QUICK, "WAYPOINT": what::WAYPOINT, "DTMF": what::DTMF, "PRESET_SKIPS": what::PRESET_SKIPS,
                   "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN, "PAGER_NAME": what::PAGER_NAME,
-                  "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG,
+                  "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG, "FTX_LOG": what::FTX_LOG,
                   "NAME_POOL": ferrite_console_core::names::WHAT_NAME_POOL, "FONT_PACK": ferrite_console_core::names::WHAT_FONT_PACK,
                   "NAME_MARK": ferrite_console_core::names::WHAT_NAME_MARK },
         "limits": { "channels": channels::MAX_CHANNELS, "zones": ferrite_console_core::radioside::MAX_ZONES, "zoneCap": channels::ZONE_CAP,
@@ -1494,6 +1494,40 @@ pub fn ft8_cfg_from_record(rec: &[u8]) -> String {
 pub fn ft8_cfg_check(cfg: &str) -> Result<String, JsError> {
     let c: ferrite_console_core::ft8qso::Cfg = from_json(cfg, "cfg")?;
     Ok(ferrite_console_core::ft8qso::cfg_check(&c).unwrap_or_default())
+}
+
+// The FTX decoder log (`ferrite_console_core::ftxdecode`, `what::FTX_LOG`): read only.
+
+/// One FTX log link record at `index` as JSON (`FtxLogEntry`), or null.
+#[wasm_bindgen]
+pub fn ftx_decode_record(index: u16, rec: &[u8]) -> String {
+    json(&ftxdecode::from_record(index, rec))
+}
+
+/// `READ_MANY` of `what::FTX_LOG`'s answer as JSON `{next, records}`, or null.
+#[wasm_bindgen]
+pub fn parse_ftx_decode_page(rest: &[u8]) -> String {
+    json(&ftxdecode::parse_page(rest))
+}
+
+/// The 8-byte FTX log status record (`READ` index 0) as JSON `{held, lost, capacity}`, or null.
+#[wasm_bindgen]
+pub fn ftx_decode_status(rec: &[u8]) -> String {
+    json(&ftxdecode::parse_status(rec))
+}
+
+/// FTX log entries (JSON, as the page holds them) as CSV.
+#[wasm_bindgen]
+pub fn ftx_decode_csv(records: &str) -> Result<String, JsError> {
+    let r: Vec<ftxdecode::Entry> = from_json(records, "records")?;
+    Ok(ftxdecode::csv(&r))
+}
+
+/// FTX log entries (JSON, as the page holds them) as exported JSON.
+#[wasm_bindgen]
+pub fn ftx_decode_json(records: &str) -> Result<String, JsError> {
+    let r: Vec<ftxdecode::Entry> = from_json(records, "records")?;
+    Ok(ftxdecode::json(&r))
 }
 
 /// Live View from the radio's UI events (LINK-47, LINK-48).
