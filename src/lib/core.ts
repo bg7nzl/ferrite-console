@@ -811,8 +811,9 @@ export type FtxQso = {
 export const ftxRecord = (q: FtxQso): Uint8Array => wasm.ft8_record(js(q));
 export const ftxFromRecord = (rec: Uint8Array): FtxQso | null => JSON.parse(wasm.ft8_from_record(rec));
 export const ftxCheck = (q: FtxQso): string => wasm.ft8_check(js(q));
-/** ADIF of the radio's order (newest first). */
-export const ftxAdif = (qsos: FtxQso[]): string => wasm.ft8_adif(js(qsos));
+/** ADIF of the radio's order (newest first). `tps` are RS-44's transponders as the radio's satellite list holds them
+ *  ([up, down] Hz each); null when it wasn't read (RS-44's standard pair is used then). */
+export const ftxAdif = (qsos: FtxQso[], tps: [number, number][] | null = null): string => wasm.ft8_adif(js(qsos), js(tps));
 
 /** FTX internal settings (Hold-OK menu on the radio). */
 export type FtxCfg = {

@@ -406,6 +406,25 @@ class Satellites {
   }
 
   /**
+   * RS-44's transponders as the radio holds them ([up, down] Hz each), for the FTX log's ADIF export: the radio's list
+   * is read here when it hasn't been on this link. Null when there is no radio to ask, another read is running, or the
+   * read fails (the export then takes RS-44's standard pair).
+   */
+  async rs44Tps(): Promise<[number, number][] | null> {
+    const link = radio.connectedLink;
+    if (!link || this.busy) return null;
+    if (this.heldFor !== link || this.held === null) {
+      try {
+        await this.readRadio();
+      } catch {
+        return null;
+      }
+    }
+    if (this.heldFor !== link || radio.connectedLink !== link) return null;
+    return this.held?.find((s) => s.id === RS44)?.tps.map((t): [number, number] => [t.up, t.down]) ?? null;
+  }
+
+  /**
    * SAT-3, LINK-63 – LINK-65: the clock, the list (clear all, then records 0..n-1 in order) and the info record with
    * the declination and the file's build time. Returns where the declination came from (or that there was none).
    */

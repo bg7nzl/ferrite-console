@@ -1,6 +1,7 @@
 <script lang="ts">
   // FTX QSOs kept on the radio. Read copies the whole log; edits stay here until Write, which clears the radio's
-  // log and writes this list back, oldest first. Export ADI is this list, not a second read.
+  // log and writes this list back, oldest first. Export ADI is this list, not a second read; RS-44's transponder pair
+  // comes from the radio's own satellite list.
   import { radio } from "../radio.svelte";
   import { ftxlog, freqOf, mhzOf, unixOf, utcFields, type FtxQso } from "../ftxlog.svelte";
   import { ftxCheck, loadCore } from "../core";
@@ -102,7 +103,7 @@
       </form>
     {/if}
   </div>
-  <p class="dim foot">Write replaces the whole log on the radio. A record the radio saved and this list no longer has is deleted. An unset mode is 15. Choose FT8 or FT4 and write that back before Export ADI.</p>
+  <p class="dim foot">Write replaces the whole log on the radio. A record the radio saved and this list no longer has is deleted. An unset mode is 15. Choose FT8 or FT4 and write that back before Export ADI. An RS-44 QSO (FT4 on one of RS-44's downlink dials) exports as a satellite QSO: the uplink in FREQ and BAND, the downlink in FREQ_RX and BAND_RX.</p>
 </div>
 
 <style>

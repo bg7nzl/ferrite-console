@@ -3,10 +3,12 @@
 //! The radio keeps the log in flash. Console reads every record, edits that copy, then writes it back as a whole:
 //! one empty record clears the log, and each record after it is appended, oldest first.
 
+use ferrite_app::ftx_sat::{self, RS44_PROFILE};
 use ferrite_core::ftx_qso::{
     self as ft8qso, FtxCfg as Ft8Cfg, FtxQso as Ft8Qso, LogMode, StrBuf, CALL_CAP, CFG_LINK_LEN, LINK_LEN, NO_RST,
     TX_DELTA_MAX_HZ, TX_DELTA_MIN_HZ,
 };
+use ferrite_core::sat::{Kind, Transponder};
 use serde::{Deserialize, Serialize};
 
 /// FTX internal settings as the page edits them (Hold-OK menu on the radio).
@@ -209,17 +211,50 @@ pub fn check(q: &Qso) -> Option<String> {
     q.to_radio().err()
 }
 
+/// RS-44's standard pair (145.965 / 435.640 MHz), the one the radio's RS44 screen asks for. Used when the radio's own
+/// satellite list wasn't read, or holds no pair its FTX item works.
+const RS44_STANDARD: Transponder = Transponder { up: 14_596_500, down: 43_564_000, tone: 0, arm: 0, kind: Kind::Voice };
+
+/// RS-44's transponder pair as the radio's satellite list holds it: the first transponder its FTX item works
+/// (`ftx_sat::valid_pair`: both sides inside the 2 m uplink and 70 cm downlink bands, summing to the profile's
+/// 581.605 MHz). `tps` are `[up, down]` in Hz, as `sats::TpRow` gives them. None when the list has none.
+pub fn rs44_pair(tps: &[[u64; 2]]) -> Option<Transponder> {
+    let f = |hz: u64| u32::try_from(hz / 10).ok();
+    tps.iter()
+        .filter_map(|&[up, down]| Some(Transponder { up: f(up)?, down: f(down)?, ..Transponder::default() }))
+        .find(|&tp| ftx_sat::valid_pair(&RS44_PROFILE, tp))
+}
+
+/// The uplink of a record the radio logged on RS-44's FT4 item, or None for any other record. Such a record keeps the
+/// downlink dial (`ftx_sat::dial_down`, one of the item's dials 1 kHz apart); the inverting transponder puts the
+/// nominal uplink at the pair's sum minus that dial (`ftx_sat::UplinkPlan::up_dial`).
+fn rs44_uplink(q: &Qso, pair: Transponder) -> Option<u32> {
+    if q.mode != 1 {
+        return None;
+    }
+    let lo = ftx_sat::dial_down(&RS44_PROFILE, pair, 0)?;
+    let hi = ftx_sat::dial_down(&RS44_PROFILE, pair, RS44_PROFILE.sub_count - 1)?;
+    (lo..=hi).contains(&q.freq).then(|| RS44_PROFILE.sum_10 - q.freq)
+}
+
 /// ADIF 3 of these QSOs, newest last as a log is usually filed (the argument is newest first, as the radio lists them).
 /// FT8 is `<MODE:3>FT8`. FT4 is LoTW's form, `<MODE:4>MFSK` and `<SUBMODE:3>FT4`. Mode 15 is unset.
-pub fn adif(newest_first: &[Qso]) -> Result<String, String> {
+///
+/// `pair` is RS-44's transponder pair as the radio's satellite list holds it ([`rs44_pair`]), None when it wasn't read
+/// (the standard pair is used then). A record of RS-44's FT4 item is filed as the satellite QSO it is, the way LoTW
+/// reads one: `PROP_MODE` and `SAT_NAME`, what the station transmitted (the uplink) in `FREQ` and `BAND`, what it
+/// received (the downlink the record keeps) in `FREQ_RX` and `BAND_RX`.
+pub fn adif(newest_first: &[Qso], pair: Option<Transponder>) -> Result<String, String> {
     if newest_first.iter().any(|q| q.mode == 0x0F) {
         return Err("Set FT8 or FT4 on each unset record and write it back before exporting.".into());
     }
     if newest_first.iter().any(|q| q.mode > 1) {
         return Err("Export needs every record set to FT8 or FT4.".into());
     }
+    let pair = pair.unwrap_or(RS44_STANDARD);
     let mut out = String::from("ADIF export from Cementite Console\n<ADIF_VER:5>3.1.4\n<PROGRAMID:9>Cementite\n<EOH>\n\n");
     for q in newest_first.iter().rev() {
+        let uplink = rs44_uplink(q, pair);
         tag(&mut out, "CALL", &q.peer_call);
         tag(&mut out, "STATION_CALLSIGN", &q.my_call);
         match q.mode {
@@ -230,14 +265,28 @@ pub fn adif(newest_first: &[Qso]) -> Result<String, String> {
             }
             _ => return Err("Export needs every record set to FT8 or FT4.".into()),
         }
+        if uplink.is_some() {
+            tag(&mut out, "PROP_MODE", "SAT");
+            tag(&mut out, "SAT_NAME", RS44_PROFILE.name);
+        }
         let (date, on) = civil(q.start);
         tag(&mut out, "QSO_DATE", &date);
         tag(&mut out, "TIME_ON", &on);
         if q.end != 0 {
             tag(&mut out, "TIME_OFF", &civil(q.end).1);
         }
-        tag(&mut out, "FREQ", &format!("{:.5}", q.freq as f64 / 100_000.0));
-        tag(&mut out, "BAND", band(q.freq));
+        match uplink {
+            Some(up) => {
+                tag(&mut out, "FREQ", &megahertz(up));
+                tag(&mut out, "BAND", band(up));
+                tag(&mut out, "BAND_RX", band(q.freq));
+                tag(&mut out, "FREQ_RX", &megahertz(q.freq));
+            }
+            None => {
+                tag(&mut out, "FREQ", &megahertz(q.freq));
+                tag(&mut out, "BAND", band(q.freq));
+            }
+        }
         if let Some(n) = q.rst_sent {
             tag(&mut out, "RST_SENT", &format!("{n:+03}"));
         }
@@ -284,6 +333,11 @@ fn band(freq: u32) -> &'static str {
         420..=450 => "70cm",
         _ => "",
     }
+}
+
+/// A frequency in the radio's 10 Hz units as ADIF megahertz.
+fn megahertz(freq: u32) -> String {
+    format!("{:.5}", freq as f64 / 100_000.0)
 }
 
 /// UTC `YYYYMMDD` and `HHMMSS` of a Unix time.
@@ -346,20 +400,82 @@ mod tests {
 
     #[test]
     fn adif_files_the_oldest_first() {
-        let text = adif(&[one()]).unwrap();
+        let text = adif(&[one()], None).unwrap();
         assert!(text.contains("<CALL:5>K1ABC"));
         assert!(text.contains("<MODE:3>FT8"));
         assert!(!text.contains("SUBMODE"));
-        let ft4 = adif(&[Qso { mode: 1, ..one() }]).unwrap();
+        let ft4 = adif(&[Qso { mode: 1, ..one() }], None).unwrap();
         assert!(ft4.contains("<MODE:4>MFSK"));
         assert!(ft4.contains("<SUBMODE:3>FT4"));
-        assert!(adif(&[Qso { mode: 15, ..one() }]).is_err());
+        assert!(adif(&[Qso { mode: 15, ..one() }], None).is_err());
         assert!(text.contains("<QSO_DATE:8>20231114"));
         assert!(text.contains("<TIME_ON:6>221320"));
         assert!(text.contains("<RST_SENT:3>-08"));
         assert!(text.contains("<BAND:3>20m"));
         assert!(text.contains("<QSO_COMPLETE:1>Y"));
         assert!(text.contains("<EOR>"));
+        // A ground record is filed as it was: no satellite fields.
+        assert!(!text.contains("PROP_MODE") && !text.contains("BAND_RX") && !text.contains("FREQ_RX"));
+    }
+
+    /// A record the radio logged on RS-44's FT4 item at the middle of its downlink (435.640 MHz).
+    fn rs44() -> Qso {
+        Qso { mode: 1, freq: 43_564_000, ..one() }
+    }
+
+    #[test]
+    fn adif_files_an_rs44_record_as_a_satellite_qso() {
+        let text = adif(&[rs44()], None).unwrap();
+        assert!(text.contains("<MODE:4>MFSK"));
+        assert!(text.contains("<SUBMODE:3>FT4"));
+        assert!(text.contains("<PROP_MODE:3>SAT"));
+        assert!(text.contains("<SAT_NAME:5>RS-44"));
+        // What the station transmitted (the uplink) in FREQ and BAND, what it received (the downlink the record
+        // keeps) in FREQ_RX and BAND_RX: the way LoTW reads a satellite QSO.
+        assert!(text.contains("<FREQ:9>145.96500"));
+        assert!(text.contains("<BAND:2>2m"));
+        assert!(text.contains("<BAND_RX:4>70cm"));
+        assert!(text.contains("<FREQ_RX:9>435.64000"));
+        assert!(!text.contains("<BAND:4>70cm"));
+
+        // The item's dials run from 30 kHz below the pair's downlink to 27 kHz above it.
+        assert!(adif(&[Qso { freq: 43_561_000, ..rs44() }], None).unwrap().contains("<FREQ:9>145.99500"));
+        assert!(adif(&[Qso { freq: 43_566_700, ..rs44() }], None).unwrap().contains("<FREQ:9>145.93800"));
+        for outside in [43_560_900, 43_566_800] {
+            let text = adif(&[Qso { freq: outside, ..rs44() }], None).unwrap();
+            assert!(!text.contains("PROP_MODE"));
+            assert!(text.contains("<BAND:4>70cm"));
+        }
+        // The item is FT4's alone: an FT8 record on that frequency is a ground one.
+        let ft8 = adif(&[Qso { mode: 0, ..rs44() }], None).unwrap();
+        assert!(!ft8.contains("PROP_MODE"));
+        assert!(ft8.contains("<BAND:4>70cm"));
+    }
+
+    #[test]
+    fn adif_takes_rs44s_pair_from_the_radios_list() {
+        let standard = Some(Transponder { up: 14_596_500, down: 43_564_000, ..Transponder::default() });
+        assert_eq!(rs44_pair(&[[145_965_000, 435_640_000]]), standard);
+        assert_eq!(rs44_pair(&[]), None);
+        assert_eq!(rs44_pair(&[[0, 435_640_000]]), None, "receive only");
+        assert_eq!(rs44_pair(&[[145_935_000, 435_605_000]]), None, "the old beacon pair doesn't sum to the profile's");
+        assert_eq!(rs44_pair(&[[145_965_000, 1_000_000]]), None, "outside the bands");
+        assert_eq!(
+            rs44_pair(&[[145_935_000, 435_605_000], [145_960_000, 435_645_000], [145_965_000, 435_640_000]]),
+            Some(Transponder { up: 14_596_000, down: 43_564_500, ..Transponder::default() }),
+            "the first one the FTX item works"
+        );
+
+        // The radio's own pair (145.960 / 435.645, the same 581.605 sum), not the standard one: its dials start
+        // 5 kHz higher, so 435.670 is one of them, and isn't one of the standard pair's.
+        let pair = rs44_pair(&[[145_960_000, 435_645_000]]);
+        let text = adif(&[Qso { freq: 43_567_000, ..rs44() }], pair).unwrap();
+        assert!(text.contains("<PROP_MODE:3>SAT"));
+        assert!(text.contains("<FREQ:9>145.93500"));
+        assert!(text.contains("<FREQ_RX:9>435.67000"));
+        let text = adif(&[Qso { freq: 43_567_000, ..rs44() }], None).unwrap();
+        assert!(!text.contains("PROP_MODE"));
+        assert!(text.contains("<BAND:4>70cm"));
     }
 
     #[test]

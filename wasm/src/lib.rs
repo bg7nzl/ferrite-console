@@ -1469,11 +1469,14 @@ pub fn ft8_check(qso: &str) -> Result<String, JsError> {
     Ok(ferrite_console_core::ft8qso::check(&q).unwrap_or_default())
 }
 
-/// ADIF text of these QSOs (newest first, as the radio lists them).
+/// ADIF text of these QSOs (newest first, as the radio lists them). `tps` are RS-44's transponders as the radio's
+/// satellite list holds them (`[up, down]` Hz each), or null when it wasn't read.
 #[wasm_bindgen]
-pub fn ft8_adif(qsos: &str) -> Result<String, JsError> {
+pub fn ft8_adif(qsos: &str, tps: &str) -> Result<String, JsError> {
     let q: Vec<ferrite_console_core::ft8qso::Qso> = from_json(qsos, "qsos")?;
-    ferrite_console_core::ft8qso::adif(&q).map_err(|e| JsError::new(&e))
+    let tps: Option<Vec<[u64; 2]>> = from_json(tps, "tps")?;
+    let pair = tps.as_deref().and_then(ferrite_console_core::ft8qso::rs44_pair);
+    ferrite_console_core::ft8qso::adif(&q, pair).map_err(|e| JsError::new(&e))
 }
 
 /// FT8 internal settings as a `what::FT8_CFG` link record, or the reason it is invalid.
