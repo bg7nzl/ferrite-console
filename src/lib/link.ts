@@ -930,6 +930,23 @@ export class Link {
   }
 
   /**
+   * One small record (<= 200 bytes) written in a single `WRITE` frame (LINK-21), e.g. `what::FT8_CFG`.
+   */
+  writeRecord(what: number, index: number, record: Uint8Array): Promise<void> {
+    return this.exclusive(async () => {
+      this.records();
+      const p = new Uint8Array(7 + record.length);
+      const d = new DataView(p.buffer);
+      p[0] = what;
+      d.setUint16(1, index, true);
+      d.setUint16(3, 0, true);
+      d.setUint16(5, record.length, true);
+      p.set(record, 7);
+      await this.okRaw(P.msg.WRITE, p);
+    });
+  }
+
+  /**
    * Records of `what` written by index (`WRITE_MANY`, LINK-41): positions (7), quick messages (8), waypoints (9),
    * DTMF memories (10), skip lists (11). In order, as many to a frame as fit (MAX_PAYLOAD 240): each record waits
    * for the one before it, so an index means the list as the records before it left it (LINK-55). `busy` goes again

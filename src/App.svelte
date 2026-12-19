@@ -49,10 +49,14 @@
   import Pictures from "./lib/pages/Pictures.svelte";
   import Pager from "./lib/pages/Pager.svelte";
   import PagerNames from "./lib/pages/PagerNames.svelte";
+  import FtxLog from "./lib/pages/FtxLog.svelte";
+  import FtxSettings from "./lib/pages/FtxSettings.svelte";
   import { satellites } from "./lib/satellites.svelte";
   import { lists } from "./lib/lists.svelte";
   import { loadCore, P, RM08, RT950 } from "./lib/core";
   import { radio } from "./lib/radio.svelte";
+  import { ftxlog } from "./lib/ftxlog.svelte";
+  import { ftxcfg } from "./lib/ftxcfg.svelte";
   import { aprs } from "./lib/aprs.svelte";
   import { aprsSettings } from "./lib/aprsSettings.svelte";
   import { contacts } from "./lib/contacts.svelte";
@@ -98,6 +102,14 @@
     },
     { id: "satellites", name: "Satellites" },
     { id: "sstv", name: "SSTV" },
+    {
+      id: "ftx",
+      name: "FTX",
+      tabs: [
+        { id: "ftx-records", name: "Records" },
+        { id: "ftx-settings", name: "Settings" },
+      ],
+    },
     {
       id: "firmware",
       name: "Firmware",
@@ -172,7 +184,7 @@
   (window as unknown as { ferrite: unknown }).ferrite = { ...(RM08_BUILD ? { rm08panel, rm08install } : {}), radio, radioPick, channels, library, settings, firmware, install, aprs, aprsSettings, activity, contacts, lists, migrate, satellites, debugLines, devOpts };
   /** The sidebar's "N unwritten": the edits each section holds that aren't on the radio yet. */
   const unwritten = (id: string) =>
-    id === "channels" ? channels.pending : id === "settings" ? settings.dirty.size + lists.dtmf.pending : id === "aprs" ? lists.quick.pending + lists.waypoints.pending : id === "decoders" ? lists.pager.pending : 0;
+    id === "channels" ? channels.pending : id === "settings" ? settings.dirty.size + lists.dtmf.pending : id === "aprs" ? lists.quick.pending + lists.waypoints.pending : id === "decoders" ? lists.pager.pending : id === "ftx" ? (ftxlog.pending ? 1 : 0) + (ftxcfg.pending ? 1 : 0) : 0;
   if (DEV_TOOLS && params.has("demo")) {
     // ?demo=rm08: the demo radio as an RM-08 (the RM-08's core, its screen, keys and supply)
     demoRadio.model = RM08_BUILD && params.get("demo") === "rm08" ? RM08 : RT950;
@@ -302,6 +314,10 @@
         <Pager />
       {:else if page === "decoders-pager-names"}
         <PagerNames />
+      {:else if page === "ftx-records"}
+        <FtxLog />
+      {:else if page === "ftx-settings"}
+        <FtxSettings />
       {/if}
     </main>
   </div>

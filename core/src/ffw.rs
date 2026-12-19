@@ -24,7 +24,7 @@
 
 use crate::firmware::{self, crc32};
 use crate::migrate::Step;
-use ferrite_core::layout::{AIRLINES, BOOT_FONTS, CALIBRATION, DICTIONARY, FONTS, LANGUAGES, LAYOUT_HEADER, MIGRATE_MARK, SCREENS, TEXT_PACK, UPDATE_AREA};
+use ferrite_core::layout::{AIRLINES, BOOT_FONTS, CALIBRATION, DICTIONARY, FONTS, FTX_MAP, LANGUAGES, LAYOUT_HEADER, MIGRATE_MARK, SCREENS, TEXT_PACK, UPDATE_AREA};
 use ferrite_core::link::{data, msg};
 use ferrite_core::sha256::sha256;
 use serde::{Deserialize, Serialize};
@@ -61,8 +61,8 @@ pub struct Layout {
     pub min_flash: u64,
 }
 
-/// Layout 3: the text pack, the dictionary, the airline table, language packs, boot screens, fonts; 4 MB.
-const LAYOUT3_REGIONS: [Range<u32>; 6] = [TEXT_PACK, DICTIONARY, AIRLINES, LANGUAGES, SCREENS, FONTS];
+/// Layout 3: the text pack, the dictionary, the airline table, the FTX world map, language packs, boot screens, fonts; 4 MB.
+const LAYOUT3_REGIONS: [Range<u32>; 7] = [TEXT_PACK, DICTIONARY, AIRLINES, FTX_MAP, LANGUAGES, SCREENS, FONTS];
 pub const LAYOUTS: [Layout; 1] = [Layout { version: 3, regions: &LAYOUT3_REGIONS, language: LANGUAGES, min_flash: 4 << 20 }];
 
 pub fn layout(v: u16) -> Option<&'static Layout> {
@@ -394,9 +394,11 @@ fn check_v1(m: &Manifest, entries: &[(String, Vec<u8>)], problems: &mut Vec<Stri
                     problems.push(p);
                     continue;
                 }
-                // ACARS-6, decision 495: the airline table is the same for every build: its own header, size and CRC
+                // ACARS-6 and the FTX world map are the same for every build: each has its own header, size and CRC
                 let problem = if AIRLINES.contains(&addr) {
                     ferrite_core::airlines::check_table(d).is_none().then(|| "not an airline table (its header, size or CRC)".to_string())
+                } else if FTX_MAP.contains(&addr) {
+                    (!ferrite_core::ftx_map::check_file(d)).then(|| "not an FTX world map (its header, size or CRC)".to_string())
                 } else {
                     header_problem(d, &m.build)
                 };
@@ -696,8 +698,10 @@ fn check_v2(m: &Value, entries: &[(String, Vec<u8>)], problems: &mut Vec<String>
         };
         let names = f.get("names").and_then(Value::as_str);
         if names == Some("nothing") {
-            if users.iter().any(|u| !AIRLINES.contains(&u.2)) || ferrite_core::airlines::check_table(b).is_none() {
-                problems.push(format!("{name}: names nothing, but isn't the airline table (its place, header, size or CRC)"));
+            let airline = users.iter().all(|u| AIRLINES.contains(&u.2)) && ferrite_core::airlines::check_table(b).is_some();
+            let world = users.iter().all(|u| FTX_MAP.contains(&u.2)) && ferrite_core::ftx_map::check_file(b);
+            if !airline && !world {
+                problems.push(format!("{name}: names nothing, but isn't the airline table or the FTX world map (its place, header, size or CRC)"));
             }
             continue;
         }
@@ -1017,13 +1021,17 @@ mod tests {
         assert_eq!(target_problem("x", 0x24_8000, 3000, 0x8000, 3), None);
         assert_eq!(target_problem("airlines.bin", 0x0C_0000, 21_000, 0x8000, 3), None, "ACARS-6: the airline table");
         assert!(target_problem("airlines.bin", 0x0C_0000, 100, 0x9000, 3).is_some(), "past the airline table");
+        assert_eq!(target_problem("ftx-map.bin", 0x0D_6000, 100, 0xA000, 3), None, "the FTX world map");
+        assert!(target_problem("ftx-map.bin", 0x0D_6000, 100, 0xA001, 3).is_some(), "past the FTX world map");
+        assert!(target_problem("x", 0x0C_8000, 100, 0x1000, 3).is_some(), "the FTX QSO log is not an update part");
     }
 
     /// UPD-24, UPD-36: the stock bootloader's fonts (0x0E0000-0x15CFFF, both radios) are refused like calibration,
     /// on every layout and whatever the regions; a layout this Console doesn't know refuses everything.
     #[test]
     fn the_boot_fonts_and_unknown_layouts_are_refused() {
-        for (a, n, max) in [(0x0E_0000, 100, 0x1000), (0x15_C000, 100, 0x1000), (0x0D_F000, 0x1000, 0x2000), (0x15_C000, 0x1000, 0x1000)] {
+        // 0x0DF000 is inside the FTX world map; 0x2000 bytes from there run into the bootloader fonts.
+        for (a, n, max) in [(0x0E_0000, 100, 0x1000), (0x15_C000, 100, 0x1000), (0x0D_F000, 0x2000, 0x2000), (0x15_C000, 0x1000, 0x1000)] {
             let p = target_problem("x", a, n, max, 3).unwrap();
             assert!(p.contains("the bootloader's fonts"), "0x{a:06X}: {p}");
             assert!(write_plan(&[Part { file: "x".into(), addr: a, data: vec![0; n as usize] }], 3).is_err());

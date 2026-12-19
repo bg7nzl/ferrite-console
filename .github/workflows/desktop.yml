@@ -1,0 +1,141 @@
+# macOS then Windows desktop builds. Ferrite is the sibling checkout Console compiles against
+# (Cargo path deps, fonts, and the settings record). ref ftx-pr is bg7nzl/ferrite: the FTX port
+# onto Ferrite 0.9.16, including what::FTX_QSO and what::FT8_CFG.
+# The bundles do not include a firmware image.
+name: desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ftx-pr]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macos
+    # The arm64 pool (macos-latest/macos-15/macos-26) has been starved for weeks:
+    # jobs queue ~15 minutes, are never acquired, and the run fails. The Intel
+    # pool is separate, and universal-apple-darwin cross-compiles aarch64 from it.
+    runs-on: macos-15-intel
+    defaults:
+      run:
+        shell: bash
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: console
+
+      - uses: actions/checkout@v4
+        with:
+          repository: bg7nzl/ferrite
+          ref: ftx-pr
+          path: ferrite
+          fetch-depth: 1
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+          targets: wasm32-unknown-unknown,aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: console
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: console/.node-version
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+
+      - name: wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
+
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+
+      - name: tauri build
+        run: |
+          for attempt in 1 2 3; do
+            if npx tauri build --target universal-apple-darwin --bundles app,dmg; then
+              exit 0
+            fi
+            echo "tauri build failed (attempt ${attempt}/3), retrying in 15s..."
+            for vol in /Volumes/Ferrite*; do
+              [ -d "$vol" ] && hdiutil detach "$vol" -force || true
+            done
+            sleep 15
+          done
+          exit 1
+
+      - name: list bundles
+        run: find target -path '*/release/bundle/*' | sort
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ferrite-console-macos
+          if-no-files-found: error
+          path: |
+            console/target/**/release/bundle/dmg/*.dmg
+            console/target/**/release/bundle/macos/*.app
+
+  windows:
+    name: windows
+    # Build independently: a macOS runner outage used to skip this job entirely.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: console
+
+      - uses: actions/checkout@v4
+        with:
+          repository: bg7nzl/ferrite
+          ref: ftx-pr
+          path: ferrite
+          fetch-depth: 1
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: console
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: console/.node-version
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+
+      - name: wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
+
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+
+      - name: tauri build
+        run: npx tauri build --bundles nsis
+
+      - name: list bundles
+        run: find target -path '*/release/bundle/*' -o -name 'ferrite-console-app.exe' | sort
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ferrite-console-windows
+          if-no-files-found: error
+          path: |
+            console/target/**/release/bundle/nsis/*.exe
+            console/target/**/release/ferrite-console-app.exe

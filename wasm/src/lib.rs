@@ -117,7 +117,8 @@ pub fn protocol() -> String {
                   "READ_MAX": ferrite_console_core::link::data::READ_MAX, "SECTOR": ferrite_console_core::link::data::SECTOR },
         "what": { "SETTINGS": what::SETTINGS, "CHANNEL": what::CHANNEL, "ZONE": what::ZONE, "PRESET": what::PRESET, "APRS": what::APRS, "POSITION": what::POSITION,
                   "QUICK": what::QUICK, "WAYPOINT": what::WAYPOINT, "DTMF": what::DTMF, "PRESET_SKIPS": what::PRESET_SKIPS,
-                  "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN, "PAGER_NAME": what::PAGER_NAME },
+                  "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN, "PAGER_NAME": what::PAGER_NAME,
+                  "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG },
         "limits": { "channels": channels::MAX_CHANNELS, "zones": ferrite_console_core::radioside::MAX_ZONES, "zoneCap": channels::ZONE_CAP,
                     "contacts": lists::CONTACT_MAX, "waypoints": lists::WAYPOINT_MAX, "sats": sats::MAX },
         "protocol": ferrite_console_core::link::PROTOCOL,
@@ -1485,6 +1486,56 @@ pub fn log_csv(records: &str, times: &str) -> Result<String, JsError> {
 pub fn log_joined(records: &str) -> Result<String, JsError> {
     let r: Vec<log::Record> = from_json(records, "records")?;
     Ok(json(&log::joined(&r)))
+}
+
+/// An FTX QSO as its link record, or the reason it is not one.
+#[wasm_bindgen]
+pub fn ft8_record(qso: &str) -> Result<Vec<u8>, JsError> {
+    let q: ferrite_console_core::ft8qso::Qso = from_json(qso, "qso")?;
+    ferrite_console_core::ft8qso::record(&q).map_err(|e| JsError::new(&e))
+}
+
+/// A link record as the QSO the page edits, or null.
+#[wasm_bindgen]
+pub fn ft8_from_record(rec: &[u8]) -> String {
+    json(&ferrite_console_core::ft8qso::from_record(rec))
+}
+
+/// Why this QSO cannot be written, or "".
+#[wasm_bindgen]
+pub fn ft8_check(qso: &str) -> Result<String, JsError> {
+    let q: ferrite_console_core::ft8qso::Qso = from_json(qso, "qso")?;
+    Ok(ferrite_console_core::ft8qso::check(&q).unwrap_or_default())
+}
+
+/// ADIF text of these QSOs (newest first, as the radio lists them). `tps` are RS-44's transponders as the radio's
+/// satellite list holds them (`[up, down]` Hz each), or null when it wasn't read.
+#[wasm_bindgen]
+pub fn ft8_adif(qsos: &str, tps: &str) -> Result<String, JsError> {
+    let q: Vec<ferrite_console_core::ft8qso::Qso> = from_json(qsos, "qsos")?;
+    let tps: Option<Vec<[u64; 2]>> = from_json(tps, "tps")?;
+    let pair = tps.as_deref().and_then(ferrite_console_core::ft8qso::rs44_pair);
+    ferrite_console_core::ft8qso::adif(&q, pair).map_err(|e| JsError::new(&e))
+}
+
+/// FTX internal settings as a `what::FT8_CFG` link record, or the reason it is invalid.
+#[wasm_bindgen]
+pub fn ft8_cfg_record(cfg: &str) -> Result<Vec<u8>, JsError> {
+    let c: ferrite_console_core::ft8qso::Cfg = from_json(cfg, "cfg")?;
+    ferrite_console_core::ft8qso::cfg_record(&c).map_err(|e| JsError::new(&e))
+}
+
+/// A `what::FT8_CFG` link record as `{grid, txHz, holdTx, power}` (JSON), or null.
+#[wasm_bindgen]
+pub fn ft8_cfg_from_record(rec: &[u8]) -> String {
+    json(&ferrite_console_core::ft8qso::cfg_from_record(rec))
+}
+
+/// Why these FTX settings cannot be written, or "".
+#[wasm_bindgen]
+pub fn ft8_cfg_check(cfg: &str) -> Result<String, JsError> {
+    let c: ferrite_console_core::ft8qso::Cfg = from_json(cfg, "cfg")?;
+    Ok(ferrite_console_core::ft8qso::cfg_check(&c).unwrap_or_default())
 }
 
 /// Live View from the radio's UI events (LINK-47, LINK-48).
