@@ -82,7 +82,7 @@
       <dt>Your radio</dt>
       <dd data-k="now">{connected ? mine || "?" : "not connected"}</dd>
       <dt>{chosen && firmware.check ? "Chosen file" : "Latest"}</dt>
-      <dd data-k="latest">{latest || "none in this copy of Console: choose a file under Advanced"}{!chosen && firmware.bundled?.url ? " (downloaded from ferritefw.dev)" : ""}</dd>
+      <dd data-k="latest">{latest || (chosen && firmware.check ? "version not read from the file" : "none in this copy of Console: choose a file under Advanced")}{!chosen && firmware.bundled?.url ? " (downloaded from ferritefw.dev)" : ""}</dd>
     </dl>
     {#if firmware.needsConsole && !consoleFirst}<!-- UPD-30's "Update Console first" says it when it is up -->
       <p class="sub" data-k="needs-console">Cementite {firmware.needsConsole} needs a newer Console. This copy does not download Console updates.</p>
@@ -109,7 +109,7 @@
       </div>
     {/if}
     <div class="row">
-      <button class="btn primary" disabled={!latest || (!!check && !ok) || (!!down && "refuse" in down) || (needsPowerCycle && !powerCycled)} onclick={() => (wizard = true)}>{current ? "Install again…" : "Update…"}</button>
+      <button class="btn primary" disabled={(!latest && !check) || (!!check && !ok) || (!!down && "refuse" in down) || (needsPowerCycle && !powerCycled)} onclick={() => (wizard = true)}>{current ? "Install again…" : "Update…"}</button>
       {#if connected && current}<span class="sub">Up to date.</span>{/if}
     </div>
     {#if down}

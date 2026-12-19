@@ -28,7 +28,7 @@ function setMode(m: Record<string, unknown>) {
 const result = () => JSON.parse(readFileSync(resultPath(), "utf8"));
 
 /** A tiny Ferrite-looking image packed as tools/btf.py packs (zero key, 0xFF to whole blocks). */
-function testBtf(kb = 24, opts: { ferrite?: boolean; tag?: boolean } = {}): Buffer {
+function testBtf(kb = 24, opts: { ferrite?: boolean; tag?: boolean; extraVersion?: string } = {}): Buffer {
   const img = Buffer.alloc(kb * 1024 - 1024 - 100);
   for (let i = 0; i < img.length; i++) img[i] = (i * 7 + 3) & 0xff;
   img.writeUInt32LE(0x20018000, 0);
@@ -37,6 +37,7 @@ function testBtf(kb = 24, opts: { ferrite?: boolean; tag?: boolean } = {}): Buff
   img.write(opts.tag === false ? "XX-950      " : "RT-950      ", 0x7e0, "latin1");
   if (opts.ferrite !== false) img.write("Ferrite terminal", 0x900, "latin1");
   img.write("\0v9.8.7\0", 0xa00, "latin1");
+  if (opts.extraVersion) img.write(`\0${opts.extraVersion}\0`, 0xb00, "latin1");
   const raw = Buffer.concat([img.subarray(0, 0x400), Buffer.alloc(0x400), img.subarray(0x400)]);
   return Buffer.concat([raw, Buffer.alloc((1024 - (raw.length % 1024)) % 1024, 0xff)]);
 }
@@ -224,6 +225,23 @@ test("firmware: the bundled release, checked by its SHA-256 (Ferrite to the next
   await page.getByText("Advanced: install an update file (.ffw)").click();
   await page.getByRole("button", { name: "Back to the latest release" }).click();
   await expect(page.getByRole("alert", { name: "Update error" })).toContainText("doesn't match its checksum");
+});
+
+test("firmware: a .ffw takes its version from its manifest when the image scan is ambiguous", async ({ page }) => {
+  // A real local build carried another vN.N.N string (v0.99.10) beside its version: the image scan gave none, so
+  // the page showed no release and Update stayed disabled even though the chosen .ffw passed every check.
+  await openConsole(page, "firmware");
+  await allowUnsigned(page);
+  await connect(page);
+  const btf = testBtf(16, { extraVersion: "v0.99.10" });
+  await page.getByText("Advanced: install an update file (.ffw)").click();
+  await pickFile(page, "ferrite-two-versions.ffw", testFfw(btf, false));
+  await expect(fact(page, "version")).toHaveText("v9.8.7");
+  await expect(fact(page, "latest")).toHaveText("v9.8.7");
+  await expect(updateButton(page)).toBeEnabled();
+  await pressUpdate(page);
+  await expect(wizard(page).locator('[data-k="new"]')).toHaveText("v9.8.7");
+  await expect(wizard(page).getByRole("button", { name: "Update", exact: true })).toBeEnabled();
 });
 
 test("firmware: files the checks refuse can't be installed; a bare .btf isn't taken at all (UPD-28)", async ({ page }, info) => {

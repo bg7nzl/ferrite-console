@@ -1,7 +1,7 @@
 // src/lib/version.ts: is the radio's Ferrite older than the bundled release (the top bar's "available").
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atLeast, olderThan } from "../../src/lib/version.ts";
+import { atLeast, olderThan, withV } from "../../src/lib/version.ts";
 
 test("version: older by number, with or without the v", () => {
   assert.equal(olderThan("v0.8.3", "v0.8.4"), true);
@@ -30,4 +30,11 @@ test("version: at least, for what a firmware can take (SSTV pictures from 0.9.1)
   assert.equal(atLeast("v0.9.0", "0.9.1"), false);
   assert.equal(atLeast("", "0.9.1"), false, "no version never counts");
   assert.equal(atLeast("dev", "0.9.1"), false);
+});
+
+test("version: a manifest's version is shown with its v (a .ffw names it without one)", () => {
+  assert.equal(withV("0.9.10"), "v0.9.10");
+  assert.equal(withV(" v9.8.7 "), "v9.8.7");
+  assert.equal(withV(""), "");
+  assert.equal(withV("  "), "");
 });

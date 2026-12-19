@@ -30,6 +30,7 @@ import { LAYOUT_MOVING, markFrom, migrate } from "./migrate.svelte";
 import { writeParts } from "./parts";
 import { devOpts } from "./devopts.svelte";
 import { downgrade, releaseProblem } from "./feed";
+import { withV } from "./version";
 
 const CMD_PROBE = 0x42;
 const ACK = 0x06;
@@ -263,6 +264,10 @@ class Firmware {
     const summary = JSON.parse(f.summary()) as FfwSummary;
     const btf = f.btf();
     const c = firmwareCheck(btf);
+    // The .ffw manifest names the build's version (signed inside for a release). The image scan can find another
+    // vN.N.N string by chance (two different ones make it give none), so use the manifest's when it has one.
+    const version = withV(summary.version);
+    if (version) c.version = version;
     this.checkRelease(summary.version, c.problems); // the signature verified (FfwFile): now its version
     this.signature = summary.signed !== null ? { kind: "signed", comment: summary.signed } : { kind: "unsigned" };
     this.ffw = f;

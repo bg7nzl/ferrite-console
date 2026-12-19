@@ -24,3 +24,9 @@ export function atLeast(v: string, min: string): boolean {
 export function sameVersion(a: string, b: string): boolean {
   return parse(a) !== null && parse(b) !== null && !olderThan(a, b) && !olderThan(b, a);
 }
+
+/** A version as the pages show it: a `.ffw` manifest's "0.9.10" becomes "v0.9.10"; empty stays empty. */
+export function withV(v: string): string {
+  const t = v.trim();
+  return t && !/^v/i.test(t) ? `v${t}` : t;
+}

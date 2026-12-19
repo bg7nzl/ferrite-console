@@ -69,6 +69,7 @@ import { radio } from "./radio.svelte";
 import { sleep, type Transport } from "./transport/types";
 import { appFetch } from "./appfetch";
 import { newerFirmware } from "./updates.svelte";
+import { withV } from "./version";
 import { fdumpReadyRe, FDUMP_RESULT_RE, MDUMP_MARKER_RE, NAK_QUIET_MS, PROMPT_RE, quiet, resultReason, SYNC_WINDOW_MS } from "./readerLines";
 
 /** The reader's fdump rates, fastest first (fdump_proto.py's RATES: the radio's 8 MHz UART makes these exact). */
@@ -613,7 +614,10 @@ class Install {
       this.ffw = f;
       this.ferriteFfw = summary;
       this.ferrite = { name: p.name, bytes: f.btf() };
-      this.ferriteCheck = firmwareCheck(this.ferrite.bytes);
+      const c = firmwareCheck(this.ferrite.bytes);
+      const version = withV(summary.version);
+      if (version) c.version = version; // the manifest names the build
+      this.ferriteCheck = c;
       this.ferriteSignature = summary.signed !== null ? { kind: "signed", comment: summary.signed } : { kind: "unsigned" };
       this.ferriteSource = source;
       return;
