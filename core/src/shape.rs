@@ -71,6 +71,24 @@ impl FontBook {
     pub fn expected_files() -> &'static [(&'static str, bool)] {
         &FILES
     }
+
+    /// Whether any loaded font has a glyph for `c`.
+    pub fn has_glyph(&self, c: char) -> bool {
+        self.faces.iter().any(|f| {
+            let Ok(af) = ab_glyph::FontRef::try_from_slice(&f.bytes) else {
+                return false;
+            };
+            use ab_glyph::Font;
+            af.glyph_id(c).0 != 0
+        })
+    }
+}
+
+/// One 12 px glyph of a map label, shaped with the Noto fallback whatever the text contains.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabelGlyph {
+    pub mask: GlyphMask,
+    pub adv: u8,
 }
 
 /// A shaped name: the glyphs in visual order and whether the sequence is RTL.
@@ -80,11 +98,13 @@ pub struct ShapedName {
     pub rtl: bool,
 }
 
+type FontPackKey = (usize, u16, i8, i8, i8, i8, i8, i8);
+
 /// Collects the deduplicated glyphs a set of names needs for the font pack.
 #[derive(Clone, Debug, Default)]
 pub struct FontPackBuilder {
     glyphs: Vec<PackedGlyph>,
-    index: HashMap<(usize, u16, i8, i8, i8, i8, i8, i8), u16>,
+    index: HashMap<FontPackKey, u16>,
 }
 
 impl FontPackBuilder {
@@ -188,6 +208,59 @@ impl<'a> Shaper<'a> {
             return Err(format!("name: 1 to {} glyphs", names::NAME_GLYPHS_MAX));
         }
         Ok(ShapedName { glyphs, rtl })
+    }
+
+    /// Whether any loaded font has a glyph for `c`.
+    pub fn has_glyph(&self, c: char) -> bool {
+        self.book.has_glyph(c)
+    }
+
+    /// Shapes `text` with the Noto fallback whatever it contains: map labels need Noto glyphs for ASCII too.
+    /// Returns each glyph's 12 px mask and advance. A character no font has becomes `?` here; callers that need
+    /// missing characters flagged check [`Self::has_glyph`] first.
+    pub fn shape_label(&mut self, text: &str) -> Result<Vec<LabelGlyph>, String> {
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.book.faces.is_empty() {
+            return Err("name: no fonts loaded".into());
+        }
+        let runs = self.runs(text)?;
+        let mut glyphs = Vec::new();
+        for run in runs {
+            let face = &self.book.faces[run.face];
+            let mut rb =
+                rustybuzz::Face::from_slice(&face.bytes, 0).ok_or_else(|| format!("font {}: unreadable", face.name))?;
+            if face.variable {
+                rb.set_variations(&[rustybuzz::Variation {
+                    tag: rustybuzz::ttf_parser::Tag::from_bytes(b"wght"),
+                    value: WEIGHT,
+                }]);
+            }
+            let upem = rb.units_per_em() as f32;
+            let mut buf = rustybuzz::UnicodeBuffer::new();
+            buf.push_str(&run.text);
+            buf.guess_segment_properties();
+            let out = rustybuzz::shape(&rb, &[], buf);
+            let infos = out.glyph_infos();
+            let positions = out.glyph_positions();
+            let mut af = ab_glyph::FontRef::try_from_slice(&face.bytes)
+                .map_err(|_| format!("font {}: unreadable", face.name))?;
+            if face.variable {
+                use ab_glyph::VariableFont;
+                af.set_variation(b"wght", WEIGHT);
+            }
+            for (info, pos) in infos.iter().zip(positions) {
+                let gid = u16::try_from(info.glyph_id).map_err(|_| "name: glyph id out of range".to_string())?;
+                let f = 12.0f32;
+                let adv = (pos.x_advance as f32 * f / upem).round().clamp(0.0, 255.0) as u8;
+                let dx = (pos.x_offset as f32 * f / upem).round() as i32;
+                let dy = -(pos.y_offset as f32 * f / upem).round() as i32;
+                let mask = rasterize(&af, gid, 12, dx, dy).map_err(|e| format!("name: {e}"))?;
+                glyphs.push(LabelGlyph { mask, adv });
+            }
+        }
+        Ok(glyphs)
     }
 
     /// Splits the text into runs of one fallback face. Characters no font has become `?` in the first font;

@@ -80,6 +80,7 @@ pub mod shape;
 pub mod signature;
 pub mod state;
 pub mod timing;
+pub mod tmap;
 pub mod ui;
 pub mod uid;
 pub mod wmm;
