@@ -7,14 +7,15 @@
 //!
 //! [`read`] checks it whole before anything is written: the signature against Ferrite's key (an unsigned file only
 //! with the developer option), every file's size and SHA-256, each part's header (its format and this build's ID,
-//! its CRC; the airline table, `airlines.bin`, by its own header instead: it names no build, ACARS-6, decision 495)
+//! its CRC; the airline table, `airlines.bin`, by its own header instead: it names no build, ACARS-6, decision 495;
+//! and the FTX world map, `ftx-map.bin`, the same way: it is the same for every build, ferrite-core `ftx_map`)
 //! and its target. A part aimed at calibration, the update area, the layout header or the migration mark,
 //! or outside the layout 3 regions parts may use, is refused whatever the manifest says ([`target_problem`]).
 //! [`write_plan`] gives the raw writes (LINK-59 – LINK-62) that put the parts on the radio once the MCU is flashed.
 
 use crate::firmware::crc32;
 use crate::migrate::Step;
-use ferrite_core::layout::{AIRLINES, CALIBRATION, DICTIONARY, LAYOUT_HEADER, LAYOUT_VERSION, MIGRATE_MARK, SCREENS, TEXT_PACK, UPDATE_AREA};
+use ferrite_core::layout::{AIRLINES, CALIBRATION, DICTIONARY, FTX_MAP, LAYOUT_HEADER, LAYOUT_VERSION, MIGRATE_MARK, SCREENS, TEXT_PACK, UPDATE_AREA};
 use ferrite_core::link::{data, msg};
 use ferrite_core::sha256::sha256;
 use serde::{Deserialize, Serialize};
@@ -30,8 +31,9 @@ const PART_HEADER: usize = ferrite_core::part::HEADER;
 /// Never written by a part, whatever a manifest says (UPD-24).
 const FORBIDDEN: [(&str, Range<u32>); 4] =
     [("calibration", CALIBRATION), ("the update area", UPDATE_AREA), ("the layout header", LAYOUT_HEADER), ("the migration mark", MIGRATE_MARK)];
-/// The layout 3 regions parts may go in.
-const PART_REGIONS: [Range<u32>; 4] = [TEXT_PACK, DICTIONARY, AIRLINES, SCREENS];
+/// The layout 3 regions parts may go in: the text pack, the dictionary, the airline table, the FTX world map, boot
+/// screens. `FONTS` is the user's glyph pack (CHANUTF) and `FTX_LOG` the radio's own log: never a part's.
+const PART_REGIONS: [Range<u32>; 5] = [TEXT_PACK, DICTIONARY, AIRLINES, FTX_MAP, SCREENS];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FileEntry {
@@ -238,6 +240,9 @@ pub fn read_with(key: &str, b: &[u8], dev_unsigned: bool) -> Result<Ffw, Vec<Str
                 // ACARS-6, decision 495: the airline table is the same for every build: its own header, size and CRC
                 let problem = if AIRLINES.contains(&addr) {
                     ferrite_core::airlines::check_table(d).is_none().then(|| "not an airline table (its header, size or CRC)".to_string())
+                } else if FTX_MAP.contains(&addr) {
+                    // so is the FTX world map (ferrite-core `ftx_map`): FMAP, its version, the three tables and their CRC
+                    (!ferrite_core::ftx_map::check_file(d)).then(|| "not an FTX world map (its header, size or CRC)".to_string())
                 } else {
                     header_problem(d, &m.build)
                 };
@@ -399,7 +404,7 @@ mod tests {
         let p = read_with(key(), UPD, false).unwrap_err();
         assert!(p.iter().any(|x| x.contains("update area")), "{p:?}");
         // CHANUTF: the Fonts region is the user's glyph pack now, never an update file's part.
-        for (a, max) in [(0x00_F000, 4096), (0x30_0000, 4096), (0x2F_F000, 8192), (0, 4096), (0xE000, 4096), (0x01_0000, 4096), (0x09_0800, 4096), (0x21_0000, 4096), (0x23_F000, 4096), (0x28_0000, 4096)] {
+        for (a, max) in [(0x00_F000, 4096), (0x30_0000, 4096), (0x2F_F000, 8192), (0, 4096), (0xE000, 4096), (0x01_0000, 4096), (0x09_0800, 4096), (0x20_0000, 4096), (0x20_B000, 4096), (0x21_0000, 4096), (0x23_F000, 4096), (0x28_0000, 4096)] {
             assert!(target_problem("x", a, 100, max).is_some(), "0x{a:06X}");
             assert!(write_plan(&[Part { file: "x".into(), addr: a, data: vec![0; 100] }]).is_err(), "0x{a:06X}");
         }
@@ -411,6 +416,9 @@ mod tests {
         assert!(target_problem("x", 0x28_0000, 100, 0x4_0000).is_some(), "CHANUTF: Fonts is the user's glyph pack, not a part");
         assert_eq!(target_problem("airlines.bin", 0x0C_0000, 21_000, 0x8000), None, "ACARS-6: the airline table");
         assert!(target_problem("airlines.bin", 0x0C_0000, 100, 0x9000).is_some(), "past the airline table");
+        assert_eq!(target_problem("ftx-map.bin", 0x20_1000, 39_827, 0xA000), None, "the FTX world map's 10 sectors");
+        assert_eq!(target_problem("ftx-map.bin", 0x20_A000, 100, 0x1000), None, "its last sector");
+        assert!(target_problem("ftx-map.bin", 0x20_1000, 100, 0xA001).is_some(), "past the world map's region");
     }
 
     /// ACARS-6, decision 495: `airlines.bin` is checked by its own header (no build's); anything else there is
@@ -437,5 +445,39 @@ mod tests {
         assert!(p.iter().any(|x| x.contains("not an airline table")), "{p:?}");
         let p = read_with(key(), &with(&table[..table.len() - 1]), true).unwrap_err();
         assert!(p.iter().any(|x| x.contains("not an airline table")), "{p:?}");
+    }
+
+    /// The FTX world map is the same for every build too (ferrite-core `ftx_map`): `ftx-map.bin` is checked by its
+    /// own header, size and CRC; anything else there is refused, and the other parts still need this build's header.
+    #[test]
+    fn the_world_map_has_its_own_header() {
+        use ferrite_core::ftx_map::{BODY, HEADER, MAGIC, VERSION};
+        let body = vec![0x5Au8; BODY];
+        let mut map = Vec::with_capacity(HEADER + BODY);
+        map.extend_from_slice(&MAGIC);
+        map.extend_from_slice(&VERSION.to_le_bytes());
+        map.extend_from_slice(&[0, 0]);
+        map.extend_from_slice(&crc32(&body).to_le_bytes());
+        map.extend_from_slice(&[0, 0, 0, 0]);
+        map.extend_from_slice(&body);
+        let with = |d: &[u8]| {
+            let mut e = entries(GOOD);
+            let m: serde_json::Value = serde_json::from_slice(&e[0].1).unwrap();
+            let mut m = m;
+            m["files"].as_array_mut().unwrap().push(serde_json::json!({"file": "spi/ftx-map.bin", "target": "spi", "addr": 0x20_1000, "max": 0xA000,
+                "size": d.len(), "sha256": hex(&sha256(d))}));
+            e[0].1 = serde_json::to_vec(&m).unwrap();
+            e.retain(|x| x.0 != "manifest.minisig");
+            e.push(("spi/ftx-map.bin".into(), d.to_vec()));
+            rezip(&e)
+        };
+        let f = read_with(key(), &with(&map), true).unwrap();
+        assert!(f.parts.iter().any(|p| p.file == "spi/ftx-map.bin" && p.addr == 0x20_1000 && p.data == map));
+        let mut bad = map.clone();
+        bad[HEADER + 10] ^= 1;
+        for (d, why) in [(&bad[..], "a changed table"), (&map[..map.len() - 1], "cut"), (&[0u8; 64][..], "not a map at all")] {
+            let p = read_with(key(), &with(d), true).unwrap_err();
+            assert!(p.iter().any(|x| x.contains("not an FTX world map")), "{why}: {p:?}");
+        }
     }
 }
