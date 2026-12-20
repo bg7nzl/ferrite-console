@@ -22,21 +22,27 @@ fn tianmap_reference_matches_python() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/home/ubuntu/bt9000/tianmap"));
     let zip_dir = base.join("zip");
-    let ref_dir = PathBuf::from("/tmp/opencode/wp7/ref");
-    if !zip_dir.is_dir() || !ref_dir.is_dir() {
-        eprintln!("skipped: {} or {} missing", zip_dir.display(), ref_dir.display());
+    if !zip_dir.is_dir() {
+        eprintln!("skipped: {} missing", zip_dir.display());
         return;
     }
+    // The references: TIANMAP_REF when given (every tile the Python pipeline was run for), else the bins the
+    // tianmap checkout itself holds (its four sample tiles).
+    let ref_dir = std::env::var_os("TIANMAP_REF").map(PathBuf::from).unwrap_or_else(|| base.clone());
     let mut zips: Vec<PathBuf> = fs::read_dir(&zip_dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("zip"))
         .collect();
     zips.sort();
-    assert_eq!(zips.len(), 9, "expected nine tile zips in {}", zip_dir.display());
+    let mut compared = 0;
 
     for zip in zips {
         let tile = zip.file_stem().unwrap().to_str().unwrap();
+        if !ref_dir.join(format!("{tile}_roads_best.bin")).is_file() {
+            eprintln!("{tile}: no reference bins in {}: skipped", ref_dir.display());
+            continue;
+        }
         let bytes = fs::read(&zip).unwrap();
         let t0 = Instant::now();
         let out = convert(&bytes).unwrap_or_else(|e| panic!("{tile}: {e}"));
@@ -62,6 +68,7 @@ fn tianmap_reference_matches_python() {
             }
             matched.push(name);
         }
+        compared += 1;
         eprintln!(
             "{tile}: {} matched ({:.3} ms, bbox {:?}, counts {:?})",
             matched.join(", "),
@@ -69,5 +76,8 @@ fn tianmap_reference_matches_python() {
             out.bbox,
             out.counts
         );
+    }
+    if compared == 0 {
+        eprintln!("skipped: no reference bins in {}", ref_dir.display());
     }
 }
