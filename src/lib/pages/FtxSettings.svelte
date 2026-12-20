@@ -1,5 +1,6 @@
 <script lang="ts">
-  // FTX › Settings: the radio's Hold-OK FTX settings (Grid, TX offset, Hold offset, Power) via `what::FT8_CFG`.
+  // FTX › Settings: the radio's Hold-OK FTX settings (Grid, TX offset, Hold offset, Power, Modulation) via
+  // `what::FT8_CFG`.
   import { radio } from "../radio.svelte";
   import { ftxcfg } from "../ftxcfg.svelte";
   import { ftxCfgCheck, loadCore } from "../core";
@@ -86,6 +87,16 @@
           <option value="2">High</option>
         </select>
         <span class="hint dim">FTX TX power on 18 MHz and up.</span>
+      </label>
+
+      <label>
+        <span>Modulation</span>
+        <select value={String(c.shape)} onchange={(e) => ftxcfg.patch({ shape: Number(e.currentTarget.value) })}>
+          <option value="0">FSK</option>
+          <option value="1">GFSK-1</option>
+          <option value="2">GFSK-2</option>
+        </select>
+        <span class="hint dim">FSK steps the carrier to each tone; GFSK keeps one carrier and smooths the tones.</span>
       </label>
     </form>
   {/if}

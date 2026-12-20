@@ -1486,7 +1486,7 @@ pub fn ft8_cfg_record(cfg: &str) -> Result<Vec<u8>, JsError> {
     ferrite_console_core::ft8qso::cfg_record(&c).map_err(|e| JsError::new(&e))
 }
 
-/// A `what::FT8_CFG` link record as `{grid, txHz, holdTx, power}` (JSON), or null.
+/// A `what::FT8_CFG` link record as `{grid, txHz, holdTx, power, shape}` (JSON), or null.
 #[wasm_bindgen]
 pub fn ft8_cfg_from_record(rec: &[u8]) -> String {
     json(&ferrite_console_core::ft8qso::cfg_from_record(rec))

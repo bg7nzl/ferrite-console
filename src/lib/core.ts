@@ -821,6 +821,7 @@ export type FtxCfg = {
   txHz: number;
   holdTx: boolean;
   power: number;
+  shape: number;
 };
 export const ftxCfgRecord = (c: FtxCfg): Uint8Array => wasm.ft8_cfg_record(js(c));
 export const ftxCfgFromRecord = (rec: Uint8Array): FtxCfg | null => JSON.parse(wasm.ft8_cfg_from_record(rec));

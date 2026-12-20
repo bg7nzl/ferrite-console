@@ -1,4 +1,5 @@
-// FTX internal settings (`what::FT8_CFG`): Grid, TX offset, Hold offset, Power (Hold-OK menu on the radio).
+// FTX internal settings (`what::FT8_CFG`): Grid, TX offset, Hold offset, Power, Modulation (Hold-OK menu on the
+// radio).
 import { ftxCfgCheck, ftxCfgFromRecord, ftxCfgRecord, P, type FtxCfg } from "./core";
 import { RadioError } from "./link";
 import { radio } from "./radio.svelte";

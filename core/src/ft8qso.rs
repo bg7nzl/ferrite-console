@@ -5,8 +5,8 @@
 
 use ferrite_app::ftx_sat::{self, RS44_PROFILE};
 use ferrite_core::ftx_qso::{
-    self as ft8qso, FtxCfg as Ft8Cfg, FtxQso as Ft8Qso, LogMode, StrBuf, CALL_CAP, CFG_LINK_LEN, LINK_LEN, NO_RST,
-    TX_DELTA_MAX_HZ, TX_DELTA_MIN_HZ,
+    self as ft8qso, FtxCfg as Ft8Cfg, FtxQso as Ft8Qso, LogMode, StrBuf, CALL_CAP, CFG_LINK_LEN, CFG_LINK_LEN_OLD,
+    LINK_LEN, NO_RST, TX_DELTA_MAX_HZ, TX_DELTA_MIN_HZ,
 };
 use ferrite_core::sat::{Kind, Transponder};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,8 @@ pub struct Cfg {
     pub hold_tx: bool,
     /// 0 = Low, 1 = Mid, 2 = High.
     pub power: u8,
+    /// 0 = FSK, 1 = GFSK-1, 2 = GFSK-2.
+    pub shape: u8,
 }
 
 impl Cfg {
@@ -41,12 +43,15 @@ impl Cfg {
         if self.power > 2 {
             return Err("power: Low, Mid or High".into());
         }
-        Ok(Ft8Cfg { grid, tx_hz: self.tx_hz, hold_tx: self.hold_tx, power: self.power })
+        if self.shape > 2 {
+            return Err("modulation: FSK, GFSK-1 or GFSK-2".into());
+        }
+        Ok(Ft8Cfg { grid, tx_hz: self.tx_hz, hold_tx: self.hold_tx, power: self.power, shape: self.shape })
     }
 }
 
 fn cfg_from_radio(c: &Ft8Cfg) -> Cfg {
-    Cfg { grid: c.grid.as_str().into(), tx_hz: c.tx_hz, hold_tx: c.hold_tx, power: c.power }
+    Cfg { grid: c.grid.as_str().into(), tx_hz: c.tx_hz, hold_tx: c.hold_tx, power: c.power, shape: c.shape }
 }
 
 /// The `what::FT8_CFG` link record, or why the radio would refuse it.
@@ -55,11 +60,12 @@ pub fn cfg_record(c: &Cfg) -> Result<Vec<u8>, String> {
     Ok(ft8qso::encode_cfg_link(&c.to_radio()?).to_vec())
 }
 
-/// A `what::FT8_CFG` link record back, or None when the length is wrong.
+/// A `what::FT8_CFG` link record back, or None when the length is neither [`CFG_LINK_LEN`] nor the
+/// [`CFG_LINK_LEN_OLD`] of a radio from before the shaping byte (which reads as FSK).
 /// Lenient on field values (e.g. a shifted `ft8_grid` from a 0.9.9 -> 0.9.10 upgrade) so the page still opens
 /// and the user can write clean settings back.
 pub fn cfg_from_record(b: &[u8]) -> Option<Cfg> {
-    if b.len() != CFG_LINK_LEN {
+    if b.len() != CFG_LINK_LEN && b.len() != CFG_LINK_LEN_OLD {
         return None;
     }
     if let Ok(c) = ft8qso::decode_cfg_link(b) {
@@ -75,7 +81,8 @@ pub fn cfg_from_record(b: &[u8]) -> Option<Cfg> {
     let tx_hz = if (TX_DELTA_MIN_HZ..=TX_DELTA_MAX_HZ).contains(&raw_hz) { raw_hz } else { Ft8Cfg::DEFAULT.tx_hz };
     let hold_tx = b[8] != 0;
     let power = if b[9] <= 2 { b[9] } else { Ft8Cfg::DEFAULT.power };
-    Some(Cfg { grid, tx_hz, hold_tx, power })
+    let shape = if b.len() == CFG_LINK_LEN && b[10] <= 2 { b[10] } else { 0 };
+    Some(Cfg { grid, tx_hz, hold_tx, power, shape })
 }
 
 /// Why `c` cannot be written, or None.
@@ -480,24 +487,33 @@ mod tests {
 
     #[test]
     fn cfg_round_trip_and_checks() {
-        let c = Cfg { grid: " ol63ab ".into(), tx_hz: 1800, hold_tx: true, power: 2 };
+        let c = Cfg { grid: " ol63ab ".into(), tx_hz: 1800, hold_tx: true, power: 2, shape: 1 };
         let b = cfg_record(&c).unwrap();
         assert_eq!(b.len(), CFG_LINK_LEN);
         let back = cfg_from_record(&b).unwrap();
-        assert_eq!(back, Cfg { grid: "OL63AB".into(), tx_hz: 1800, hold_tx: true, power: 2 });
+        assert_eq!(back, Cfg { grid: "OL63AB".into(), tx_hz: 1800, hold_tx: true, power: 2, shape: 1 });
 
-        let auto = Cfg { grid: "".into(), tx_hz: 1500, hold_tx: false, power: 0 };
+        let auto = Cfg { grid: "".into(), tx_hz: 1500, hold_tx: false, power: 0, shape: 0 };
         assert_eq!(cfg_from_record(&cfg_record(&auto).unwrap()).unwrap(), auto);
 
         assert!(cfg_check(&Cfg { grid: "RR73".into(), ..auto.clone() }).is_some());
         assert!(cfg_check(&Cfg { grid: "ZZ99".into(), ..auto.clone() }).is_some());
         assert!(cfg_check(&Cfg { tx_hz: 50, ..auto.clone() }).is_some());
-        assert!(cfg_check(&Cfg { power: 3, ..auto }).is_some());
+        assert!(cfg_check(&Cfg { power: 3, ..auto.clone() }).is_some());
+        assert!(cfg_check(&Cfg { shape: 3, ..auto.clone() }).is_some());
+
+        // A radio from before the shaping byte: its 10-byte record reads as FSK, any other length as none.
+        assert_eq!(cfg_from_record(&b[..CFG_LINK_LEN_OLD]).unwrap().shape, 0);
+        assert!(cfg_from_record(&b[..CFG_LINK_LEN_OLD - 1]).is_none());
+        assert!(cfg_from_record(&b).is_some());
 
         // Corrupted/shifted grid from a 0.9.9 -> 0.9.10 settings tail shift still parses leniently.
         let mut shifted = [0u8; CFG_LINK_LEN];
         shifted[..6].copy_from_slice(b"L63\0\xdc\x05");
         shifted[6..8].copy_from_slice(&1500u16.to_le_bytes());
-        assert_eq!(cfg_from_record(&shifted).unwrap(), Cfg { grid: "".into(), tx_hz: 1500, hold_tx: false, power: 0 });
+        assert_eq!(
+            cfg_from_record(&shifted).unwrap(),
+            Cfg { grid: "".into(), tx_hz: 1500, hold_tx: false, power: 0, shape: 0 }
+        );
     }
 }
