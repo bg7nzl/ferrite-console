@@ -2,7 +2,8 @@
 # (Cargo path deps, fonts, and the settings record). ref bg7nzl is bg7nzl/ferrite: the unified FTX
 # path (including what::FTX_QSO and what::FT8_CFG), so Console matches that firmware.
 # macOS is ad-hoc signed (`signingIdentity: "-"`). A linker signature alone makes CoreBluetooth
-# return an empty scan. No Apple Developer ID and no hardened runtime. The bundles do not include a firmware image.
+# return an empty scan. No Apple Developer ID and no hardened runtime. The bundles include the
+# vendored signed reader and restorer (firmware/), not a firmware image (.ffw).
 name: desktop
 
 on:
@@ -75,6 +76,11 @@ jobs:
       # retry the bundle step; the release binaries are reused on every attempt.
       - name: disable Spotlight indexing
         run: sudo mdutil -a -i off
+
+      # The signed reader and restorer vendored in firmware/: backup and Back to stock
+      # work offline; no firmware image (.ffw) rides along.
+      - name: bundle reader and restorer
+        run: node scripts/bundle-firmware.mjs --no-ferrite
 
       - name: tauri build
         run: |
@@ -149,6 +155,11 @@ jobs:
 
       - name: map rasteriser
         run: python3 -m pip install pillow
+
+      # The signed reader and restorer vendored in firmware/: backup and Back to stock
+      # work offline; no firmware image (.ffw) rides along.
+      - name: bundle reader and restorer
+        run: node scripts/bundle-firmware.mjs --no-ferrite
 
       - name: tauri build
         run: npx tauri build --bundles nsis

@@ -42,11 +42,12 @@ npm run e2e:run     # the same without the build
 For your own machine:
 
 ```sh
-npm run bundle-firmware   # the Ferrite build to put in the app: ../ferrite/target's (tools/mkbtf.sh tx and reader there first)
+npm run bundle-firmware   # the Ferrite build to put in the app: ../ferrite/target's; reader and restorer come from firmware/ (signed v0.9.10 copies)
 npm run tauri build       # the app for this system, in target/release/bundle/
 ```
 
-- To bundle a downloaded release instead: `npm run bundle-firmware -- ferrite-0.8.0.ffw ferrite-reader.btf` (the reader's `.minisig` beside it).
+- To bundle a downloaded release instead: `npm run bundle-firmware -- ferrite-0.8.0.ffw` (the reader and restorer default to the signed copies in `firmware/`; pass `READER.btf RESTORER.btf` after the `.ffw` to override, with their `.minisig` beside them).
+- `npm run bundle-firmware -- --no-ferrite` writes a manifest with only the reader and restorer (the desktop CI builds; no `.ffw`).
 - Linux needs Tauri's packages too: on Fedora `sudo dnf install webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel dbus-devel systemd-devel`; on Debian and Ubuntu `sudo apt install libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libudev-dev`.
 
 The release builds, all three systems (maintainers):
