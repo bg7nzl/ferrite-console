@@ -35,6 +35,7 @@
 //! - [`wmm`]: the World Magnetic Model WMM2025, for the declination written with the satellites (SAT-18).
 //! - [`arrange`]: the channel table renumbered, a channel inserted, several moved together (console#55, #104).
 //! - [`zonecap`]: a zone holds 256 channels at most (CHAN-35): the counts, the refusal, and splitting a long list.
+//! - [`tianmap`]: the Tianditu tile zip's shapefile layers into the five map layers (`tianmap/work/*.py`).
 
 pub mod acars_own;
 pub mod airlines;
@@ -80,6 +81,7 @@ pub mod shape;
 pub mod signature;
 pub mod state;
 pub mod timing;
+pub mod tianmap;
 pub mod tmap;
 pub mod ui;
 pub mod uid;

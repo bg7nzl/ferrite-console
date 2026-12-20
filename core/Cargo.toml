@@ -16,3 +16,5 @@ rustybuzz = "0.20.1"
 minisign-verify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+encoding_rs = "0.8"
+zip = { version = "9.5", default-features = false, features = ["deflate"] }
