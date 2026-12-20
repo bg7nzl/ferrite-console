@@ -178,11 +178,11 @@ shaped).
 | 10 | 2 | reserved | 0 |
 | 12 | 4 | count | glyphs (`≤ 65,534`; index `0xFFFF` is never used) |
 | 16 | 4 | dir_off | `32` |
-| 20 | 4 | data_off | `32 + 8 × count`, rounded up to 4 |
+| 20 | 4 | data_off | `32 + 12 × count`, rounded up to 4 |
 | 24 | 4 | data_len | bytes of bitmap data |
 | 28 | 4 | reserved | 0 |
 
-Directory, `count × 8` bytes, one per glyph in index order:
+Directory, `count × 12` bytes, one per glyph in index order:
 
 | off | size | field | meaning |
 |---|---|---|---|
@@ -192,7 +192,8 @@ Directory, `count × 8` bytes, one per glyph in index order:
 | 3 | 1 | y | top edge relative to the baseline, `i8` (negative is up) |
 | 4 | 1 | adv | advance in pixels (1..=32) |
 | 5 | 1 | reserved | 0 |
-| 6 | 2 | rle_len | bytes of this glyph's bitmap in the data area (1..=256) |
+| 6 | 2 | rle_len | bytes of this glyph's bitmap (1..=256) |
+| 8 | 4 | data_off | offset of the bitmap from the start of the segment |
 
 Data: the bitmaps back to back, each run-length encoded **exactly as `ferrite_console_core::fontpack` encodes a
 mask and `ferrite_ui::font4::rle_row` decodes it** (per row: `00nnnnnn` a run of 1–64 empty pixels, `01nnnnnn` a run
@@ -289,7 +290,7 @@ CRC-32 and the generation.
 | header + directory (4 × 128) | 4,608 |
 | anchors (3,236 × 12) | 38,832 |
 | text tables (713 entries) | ≈ 20,000 |
-| glyphs (≈ 550 × (8 + RLE)) | ≈ 30,000 |
+| glyphs (≈ 550 × (12 + RLE)) | ≈ 32,000 |
 | **total** | ≈ 691,000 (74.6 % of 925,696) |
 
 The packer prints the real figures; the table is the order of magnitude to check them against.
