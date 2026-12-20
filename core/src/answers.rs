@@ -130,7 +130,7 @@ impl Hello {
 /// LINK-62: the SPI flash layouts `HELLO` and `INFO` end with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Layouts {
-    /// The layout this firmware stores (3).
+    /// The layout this firmware stores (4).
     pub firmware: u8,
     /// The layout the chip's data is in: the same when all is well; another (2) while it waits for Console (UPD-16).
     pub chip: u8,
@@ -298,7 +298,7 @@ mod tests {
         // Protocol 1: the build, one capability byte, the layouts, the lists generation.
         let mut a = vec![1, 240, 1];
         a.extend(lp("0.8.5"));
-        a.extend([0x83, 1 | 4, 3, 2]);
+        a.extend([0x83, 1 | 4, 4, 2]);
         a.extend(0x1234_5678u32.to_le_bytes());
         let h = Hello::parse(&a).unwrap();
         assert!(h.current());
@@ -306,7 +306,7 @@ mod tests {
         let b = h.build.clone().unwrap();
         assert_eq!((b.name, b.bench, b.dry, b.label().as_str()), ("tx+dry", true, true, "tx+dry, bench"));
         assert_eq!(h.caps, ferrite_core::link::caps::LZ | ferrite_core::link::caps::LINE_CMDS);
-        assert_eq!(h.layouts, Some(Layouts { firmware: 3, chip: 2 }));
+        assert_eq!(h.layouts, Some(Layouts { firmware: 4, chip: 2 }));
         assert!(h.layouts.unwrap().pending());
         assert_eq!(h.lists_gen, Some(0x1234_5678));
         assert!(Hello::parse(&a[..a.len() - 1]).is_none(), "protocol 1's fields are all there");
@@ -356,10 +356,10 @@ mod tests {
         a.push(1);
         let id = ferrite_core::uid::bytes([0x3F2A_91C0, 0x7D44_0123, 0x89AB_CDEF]);
         a.extend(id);
-        a.extend([3, 2]);
+        a.extend([4, 2]);
         let i = Info::parse(&a).unwrap();
         assert_eq!((i.channels, i.zones, i.presets, i.settings_len, i.region), (4000, 300, 8, 412, 1));
-        assert_eq!((i.callsign.as_str(), i.layouts), ("N0CALL", Some(Layouts { firmware: 3, chip: 2 })));
+        assert_eq!((i.callsign.as_str(), i.layouts), ("N0CALL", Some(Layouts { firmware: 4, chip: 2 })));
         assert_eq!((i.firmware.as_str(), i.build.unwrap().label()), ("0.9.0", "tx".to_string()));
         assert_eq!(i.uid.as_deref(), Some(&id[..]));
         let t = ferrite_core::uid::text([0x3F2A_91C0, 0x7D44_0123, 0x89AB_CDEF]);

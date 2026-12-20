@@ -1,7 +1,7 @@
 //! Moving a radio's data from one SPI flash layout to the next during an update (LINK-59 – LINK-62, UPD-16,
 //! decisions 333 and 336; manual Appendix G, "Layouts and the update"). Console reads the old layout's regions over
 //! `DATA_READ` and keeps them on the PC ([`Copy`], saved as a file before anything is written), translates them here
-//! ([`translate`]: layout 2 to 3 is the only one so far), and writes the new layout region by region over
+//! ([`translate`]: layout 2 or 3 to the current layout), and writes the new layout region by region over
 //! `DATA_WRITE` ([`write_plan`]), the sector that held the old header last and the header stamp after it, so an
 //! interruption at any point loses nothing: started again, Console begins from its copy. The radio makes that so
 //! (decision 339): before the first raw write it puts a migration mark down and this layout's header, a restart
@@ -13,7 +13,7 @@
 
 use crate::firmware;
 use ferrite_core::layout::{
-    APRS, CHANNELS, CONTACTS, EVENT_LOG, HEARD, LAYOUT_VERSION, MESSAGES, PRESETS, SCRATCH_RING, SETTINGS,
+    APRS, CHANNELS, CONTACTS, EVENT_LOG, HEARD, LAYOUT_VERSION, MAP, MESSAGES, PRESETS, SCRATCH_RING, SETTINGS,
     SSB_PATCH, TRIMS, V2_HEADER, WAYPOINTS, ZONES,
 };
 use ferrite_core::link::{data, msg};
@@ -57,9 +57,18 @@ mod v2 {
     pub const MAX_ZONES: u16 = 254;
 }
 
+/// What to back up from a layout 3 chip before layout 4 clears the old boot fonts and the front of its picture
+/// region. The two old slots that become layout 4's picture slots stay: their format 1 headers are refused by the
+/// format 2 reader, so no stale picture can show.
+pub const V3_REGIONS: [(u32, u32); 1] = [(0x0E_0000, 0xE_2000)];
+
 /// What to back up for a chip on `chip_layout` before an update moves it (None: no translation from it).
 pub fn backup_regions(chip_layout: u8) -> Option<Vec<(u32, u32)>> {
-    (chip_layout == 2).then(|| V2_REGIONS.to_vec())
+    match chip_layout {
+        2 => Some(V2_REGIONS.to_vec()),
+        3 => Some(V3_REGIONS.to_vec()),
+        _ => None,
+    }
 }
 
 const FILE_MAGIC: &[u8; 4] = b"FRLB";
@@ -68,7 +77,7 @@ const FILE_VERSION: u16 = 1;
 /// The old layout's data as read from the radio and kept on the PC (LINK-62's step 2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Copy {
-    /// The layout the data is in (2).
+    /// The layout the data is in (2 or 3).
     pub layout: u8,
     /// The radio's unique ID (INFO's 12 bytes, LINK-35.1), when known: which radio the copy is from.
     pub uid: Option<[u8; 12]>,
@@ -324,8 +333,22 @@ fn recover(c: &mut Chip) -> u32 {
     n
 }
 
-/// Layout 2's data (its copy) as layout 3's regions (Appendix G, "Layout 2 to 3"), in the order they are written.
+/// Layout 2's data (its copy) as layout 4's regions (the layout 3 places, and the map span), in the order they are written.
 pub fn translate(copy: &Copy) -> Result<Translated, String> {
+    if copy.layout == 3 {
+        // Layout 3 kept the stock bootloader's fonts and the front of its picture region where layout 4 has the
+        // tile map. None of it is user data: clear the map, so it starts on erased flash. The two old slots that
+        // become layout 4's picture slots stay; their format 1 headers are refused by the format 2 reader.
+        let span = MAP.start..MAP.end;
+        if copy.read(span.start, len(&span)).is_none() {
+            return Err("The data backup doesn't hold layout 3's map region (0x0E0000 to 0x1C1FFF).".into());
+        }
+        return Ok(Translated {
+            regions: vec![Region { name: "Tile map".into(), start: span.start, data: vec![0xFF; len(&span)] }],
+            notes: vec!["The stock bootloader's fonts and the old picture slots in front of the map were cleared.".into()],
+            summary: Summary::default(),
+        });
+    }
     if copy.layout != 2 {
         return Err(format!("Console can't move data from layout {} to layout {LAYOUT_VERSION}.", copy.layout));
     }
@@ -492,6 +515,9 @@ pub fn translate(copy: &Copy) -> Result<Translated, String> {
         Region { name: "GPS waypoints".into(), start: WAYPOINTS.start, data: wps },
         Region { name: "Event log".into(), start: EVENT_LOG.start, data: events },
         Region { name: "Scratch ring".into(), start: SCRATCH_RING.start, data: fresh(&SCRATCH_RING) },
+        // Layout 4's map: layout 2 never held anything of ours there, and the stock fonts go with the move. The
+        // picture slots at its end keep whatever they held: a format 1 header is refused by the format 2 reader.
+        Region { name: "Tile map".into(), start: MAP.start, data: fresh(&MAP) },
         Region {
             name: "Channels (sector 28, held the old header)".into(),
             start: V2_HEADER.start,
@@ -739,12 +765,18 @@ mod tests {
         Built { copy, chans, settings, aprs }
     }
 
-    /// The translation written as the plan writes it and stamped, on the simulated chip.
+    /// The translation written as the plan writes it and stamped, on the simulated chip. The map and picture span
+    /// is held lazily by the simulated flash, so every region goes through its NOR writes rather than `mem`.
     fn written(t: &Translated) -> SimFlash {
+        use ferrite_store::Nor;
         let mut f = SimFlash::new();
         for r in &t.regions {
-            for (i, &b) in r.data.iter().enumerate() {
-                f.mem[SimFlash::at(r.start + i as u32)] = b;
+            for (s, sector) in r.data.chunks(SECTOR as usize).enumerate() {
+                let at = r.start + s as u32 * SECTOR;
+                f.start_erase(at).unwrap();
+                for (o, piece) in sector.chunks(64).enumerate() {
+                    f.start_program(at + o as u32 * 64, piece).unwrap();
+                }
             }
         }
         let h = header_bytes();
@@ -756,7 +788,7 @@ mod tests {
     /// firmware's own store with everything as it was: the pending scratch rewrite finished, the 300-channel zone
     /// split 256 + 44, every count right, the rings, settings and lists there, the scratch ring empty.
     #[test]
-    fn layout_2_chip_mounts_as_layout_3() {
+    fn layout_2_chip_mounts_as_layout_4() {
         let b = build();
         let t = translate(&b.copy).unwrap();
         assert_eq!(t.summary.scratch_applied, 1);
@@ -832,7 +864,28 @@ mod tests {
         assert!(translate(&Copy { layout: 1, ..c.clone() }).is_err());
         assert!(translate(&c).unwrap_err().contains("0x02C000"));
         assert_eq!(backup_regions(2), Some(V2_REGIONS.to_vec()));
-        assert_eq!(backup_regions(3), None);
+        assert_eq!(backup_regions(3), Some(V3_REGIONS.to_vec()));
+        assert_eq!(backup_regions(4), None);
+    }
+
+    /// Layout 3 to 4: the old fonts and the front of the picture region are cleared as the map span, and nothing
+    /// else is touched.
+    #[test]
+    fn layout_3_to_4_clears_the_map_span() {
+        let span = MAP.start..MAP.end;
+        let copy = Copy { layout: 3, uid: None, regions: vec![(span.start, vec![0x5A; len(&span)])] };
+        let t = translate(&copy).unwrap();
+        assert_eq!(t.regions.len(), 1);
+        assert_eq!((t.regions[0].start, t.regions[0].data.len()), (span.start, len(&span)));
+        assert!(t.regions[0].data.iter().all(|&b| b == 0xFF));
+        assert!(t.notes.iter().any(|n| n.contains("cleared")));
+        let p = write_plan(&t);
+        assert_eq!(p.iter().filter(|s| s.kind == "erase").count(), len(&span) / SECTOR as usize);
+        assert!(p.iter().all(|s| s.kind != "program"));
+        assert_eq!(p.last().unwrap().payload, [2, 4, 0]);
+        assert_eq!(backup_regions(3), Some(V3_REGIONS.to_vec()));
+        assert!(translate(&Copy { layout: 3, uid: None, regions: vec![] }).is_err());
+        assert_eq!(V3_REGIONS, [(MAP.start, len(&MAP) as u32)]);
     }
 
     /// LINK-60, LINK-62, SAFE-5: the plan never reaches calibration or the update area; programs stay inside a page;
@@ -850,7 +903,7 @@ mod tests {
                     assert_eq!(s.payload.len(), 5 + s.len as usize);
                 }
                 "crc" => assert!(data::allowed(s.addr, s.len) && s.expect.is_some()),
-                "stamp" => assert_eq!(s.payload, [2, 3, 0]),
+                "stamp" => assert_eq!(s.payload, [2, 4, 0]),
                 k => panic!("{k}"),
             }
         }
@@ -862,9 +915,13 @@ mod tests {
         assert!(p[..first_hdr].iter().all(|s| !(V2_HEADER.start..V2_HEADER.end).contains(&s.addr)));
         assert!(p[first_hdr..p.len() - 1].iter().all(|s| (V2_HEADER.start..V2_HEADER.end).contains(&s.addr)));
         assert_eq!(p.iter().filter(|s| s.kind == "crc").count(), t.regions.len());
-        // The regions cover their layout 3 areas once each, the header's sector by itself.
+        // The regions cover their layout 4 areas once each, the header's sector by itself.
         let total: usize = t.regions.iter().map(|r| r.data.len()).sum();
-        let want = [SETTINGS, TRIMS, PRESETS, SSB_PATCH, CHANNELS, ZONES, APRS, CONTACTS, HEARD, MESSAGES, WAYPOINTS, EVENT_LOG, SCRATCH_RING].iter().map(len).sum::<usize>();
+        let want = [SETTINGS, TRIMS, PRESETS, SSB_PATCH, CHANNELS, ZONES, APRS, CONTACTS, HEARD, MESSAGES, WAYPOINTS, EVENT_LOG, SCRATCH_RING]
+            .iter()
+            .map(len)
+            .sum::<usize>()
+            + len(&MAP);
         assert_eq!(total, want);
         assert_eq!(erased_crc(4096), crc32(&[0xFF; 4096]));
     }
@@ -957,7 +1014,7 @@ mod tests {
     /// Decision 339, LINK-62: the real plan for a realistic layout 2 chip, with a reset right after every step's
     /// answer (what the radio had queued then never written; after the last step that is the stamp, as on clear on
     /// Nov 1, 2026): every mount waits for Console (layout 2, or half moved) or holds everything, never formats; and
-    /// Finish the update started again from Console's copy always ends on layout 3 with all the data.
+    /// Finish the update started again from Console's copy always ends on layout 4 with all the data.
     #[test]
     fn a_reset_after_any_step_loses_nothing() {
         use ferrite_core::layout::LAYOUT_MOVING;

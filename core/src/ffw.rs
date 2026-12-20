@@ -10,7 +10,7 @@
 //! its CRC; the airline table, `airlines.bin`, by its own header instead: it names no build, ACARS-6, decision 495;
 //! and the FTX world map, `ftx-map.bin`, the same way: it is the same for every build, ferrite-core `ftx_map`)
 //! and its target. A part aimed at calibration, the update area, the layout header or the migration mark,
-//! or outside the layout 3 regions parts may use, is refused whatever the manifest says ([`target_problem`]).
+//! or outside the layout 4 regions parts may use, is refused whatever the manifest says ([`target_problem`]).
 //! [`write_plan`] gives the raw writes (LINK-59 – LINK-62) that put the parts on the radio once the MCU is flashed.
 
 use crate::firmware::crc32;
@@ -31,8 +31,9 @@ const PART_HEADER: usize = ferrite_core::part::HEADER;
 /// Never written by a part, whatever a manifest says (UPD-24).
 const FORBIDDEN: [(&str, Range<u32>); 4] =
     [("calibration", CALIBRATION), ("the update area", UPDATE_AREA), ("the layout header", LAYOUT_HEADER), ("the migration mark", MIGRATE_MARK)];
-/// The layout 3 regions parts may go in: the text pack, the dictionary, the airline table, the FTX world map, boot
-/// screens. `FONTS` is the user's glyph pack (CHANUTF) and `FTX_LOG` the radio's own log: never a part's.
+/// The layout 4 regions parts may go in: the text pack, the dictionary, the airline table, the FTX world map, boot
+/// screens. `FONTS` is the user's glyph pack (CHANUTF), `FTX_LOG` the radio's own log and `MAP` the tile map's own
+/// format: never an update file's part.
 const PART_REGIONS: [Range<u32>; 5] = [TEXT_PACK, DICTIONARY, AIRLINES, FTX_MAP, SCREENS];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -97,7 +98,7 @@ pub fn target_problem(name: &str, addr: u32, size: u64, max: u64) -> Option<Stri
     if PART_REGIONS.iter().any(|r| addr >= r.start && end <= r.end as u64) {
         return None;
     }
-    Some(format!("{name}: 0x{addr:06X}-0x{:06X} is outside the layout 3 regions parts may use", end - 1))
+    Some(format!("{name}: 0x{addr:06X}-0x{:06X} is outside the layout 4 regions parts may use", end - 1))
 }
 
 /// The zip's entries, in order: name and bytes. Only stored entries (the format's), each checked by its CRC.

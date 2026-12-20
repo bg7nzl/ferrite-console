@@ -1,10 +1,10 @@
 <script lang="ts">
   // SSTV pictures (ferrite manual chapter 27a, SSTV-4): a picture to send, picked here, cropped to 320 x 256 and
-  // written to the radio over the cable; the three newest received, read from the radio (either link) and saved as PNG.
+  // written to the radio over the cable; the two newest received, read from the radio (either link) and saved as PNG.
   import { canWrite, pictures, type Slot } from "../pictures.svelte";
   import { radio } from "../radio.svelte";
   import { saveBlob } from "../codeplug.svelte";
-  import { complete, coverRect, fromRgb565, H, modeName, nameOf, PICTURES_FROM, RECEIVED_SLOTS, RECEIVING, SEND_SLOTS, toRgb565, W } from "../sstv";
+  import { complete, coverRect, H, modeName, nameOf, PICTURES_FROM, PICTURES_LAYOUT, RECEIVED_SLOTS, RECEIVING, SEND_SLOTS, W } from "../sstv";
 
   const connected = $derived(radio.phase === "connected");
   const cable = $derived(radio.kind === "cable");
@@ -17,7 +17,7 @@
   );
 
   // a picture picked for slot 0, not written yet: its pixels as the radio will hold them
-  let picked = $state<Record<number, { px: Uint8Array; name: string } | undefined>>({});
+  let picked = $state<Record<number, { px: Uint8ClampedArray<ArrayBuffer>; name: string } | undefined>>({});
   let pickError = $state("");
 
   async function pick(k: number, e: Event) {
@@ -36,7 +36,7 @@
       const r = coverRect(bmp.width, bmp.height);
       g.drawImage(bmp, r.sx, r.sy, r.sw, r.sh, 0, 0, W, H);
       bmp.close();
-      picked[k] = { px: toRgb565(g.getImageData(0, 0, W, H).data), name: f.name };
+      picked[k] = { px: g.getImageData(0, 0, W, H).data, name: f.name };
     } catch {
       pickError = `${f.name} didn't open: pick a PNG or JPEG picture.`;
     }
@@ -50,12 +50,12 @@
   }
 
   /** The picture drawn into a canvas, `rows` lines of it. */
-  function paint(node: HTMLCanvasElement, a: { px: Uint8Array; rows: number }) {
-    const draw = ({ px, rows }: { px: Uint8Array; rows: number }) => {
-      const n = Math.max(1, Math.min(rows, Math.floor(px.length / (W * 2))));
+  function paint(node: HTMLCanvasElement, a: { px: Uint8ClampedArray<ArrayBuffer>; rows: number }) {
+    const draw = ({ px, rows }: { px: Uint8ClampedArray<ArrayBuffer>; rows: number }) => {
+      const n = Math.max(1, Math.min(rows, Math.floor(px.length / (W * 4))));
       node.width = W;
       node.height = n;
-      node.getContext("2d")!.putImageData(new ImageData(fromRgb565(px.subarray(0, n * W * 2)), W, n), 0, 0);
+      node.getContext("2d")!.putImageData(new ImageData(px.subarray(0, n * W * 4), W, n), 0, 0);
     };
     draw(a);
     return { update: draw };
@@ -103,7 +103,7 @@
     <p class="sub small">
       The picture the radio can send (MENU 0 3 7), besides its test card. A picture is cropped to fill 320 x 256. Writing goes over the cable only.
     </p>
-    {#if !writable}<div class="pg-banner warn" data-k="needs-version">Writing pictures needs Cementite {PICTURES_FROM} or newer.</div>{/if}
+    {#if !writable}<div class="pg-banner warn" data-k="needs-version">Writing pictures needs Cementite {PICTURES_FROM} or newer on layout {PICTURES_LAYOUT}.</div>{/if}
     <div class="grid">
       {#each SEND_SLOTS as k (k)}
         {@const s = slot(k)}
@@ -156,7 +156,7 @@
         {/each}
       </div>
     {:else}
-      <p class="sub">{pictures.slots ? "No pictures received yet." : "Read from radio shows the pictures it received (the newest four)."}</p>
+      <p class="sub">{pictures.slots ? "No pictures received yet." : "Read from radio shows the pictures it received (the newest two)."}</p>
     {/if}
   </section>
 </div>

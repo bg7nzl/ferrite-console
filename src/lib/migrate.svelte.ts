@@ -233,7 +233,7 @@ class Migrate {
         );
       }
       const from = resume ? resume.from : this.picked ? fromFile() : l!.chip;
-      const to = l?.firmware ?? 3;
+      const to = l?.firmware ?? 4;
       if (!migrateRegions(from)) throw new Error(`Console doesn't know layout ${from}: update Cementite Console.`);
 
       if (this.picked) {

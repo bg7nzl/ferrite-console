@@ -445,7 +445,7 @@ test("install: a pending phone update is refused after the backup; a bad checksu
 test("install: a backup of a radio already on Ferrite offers Update, which sends Ferrite back (ferrite#421)", async ({ page }) => {
   const flash = chip();
   const h = Buffer.alloc(20, 0xff);
-  h.writeUInt32LE(0x54525246, 0); // "FRRT": ferrite-store's layout header, layout 3
+  h.writeUInt32LE(0x54525246, 0); // "FRRT": ferrite-store's layout header, layout 4
   h.writeUInt16LE(3, 4);
   h.writeUInt32LE(crc32(h.subarray(0, 16)) >>> 0, 16);
   h.copy(flash, 0);

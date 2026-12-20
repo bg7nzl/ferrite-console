@@ -1,9 +1,9 @@
-// Finish the update (UPD-16, LINK-59 – LINK-62) end to end on the simulator: a radio whose firmware stores layout 3
+// Finish the update (UPD-16, LINK-59 – LINK-62) end to end on the simulator: a radio whose firmware stores layout 4
 // starts with its data in layout 2 (the simulator's `--flash`: core's own layout 2 chip, tests/e2e/fixtures/
 // layout2-chip.bin, made by core/src/migrate.rs's e2e_fixture_is_the_built_chip: 1,000 channels, a 300-channel zone,
 // settings, APRS, contacts, waypoints, heard and message rings, events). Console sees the layouts in HELLO, keeps the
 // records alone, backs the old layout up over DATA_READ (and saves it), translates, writes it over DATA_WRITE,
-// stamps, and connects again on layout 3 with everything there; and as part of an update (Firmware Update's wizard,
+// stamps, and connects again on layout 4 with everything there; and as part of an update (Firmware Update's wizard,
 // the bridge's fake bootloader). Never on a radio: only Alex moves a radio's data, by hand.
 import { type Page } from "@playwright/test";
 import { spawnSync } from "node:child_process";
@@ -18,7 +18,7 @@ test.skip(onRadio(), "the simulator only");
 test.setTimeout(240_000);
 
 /** The simulator's kept flash ([`ferrite_sim::simcore::FLASH_IMAGE`]: 0 to the packet mailbox's end, then the event
- *  log: 0xD0000 bytes on layout 3) with the layout 2 chip at its place, 0x02C000. */
+ *  log: 0xD0000 bytes on layout 4) with the layout 2 chip at its place, 0x02C000. */
 function layout2Image(): string {
   const chip = readFileSync(new URL("./fixtures/layout2-chip.bin", import.meta.url));
   const img = Buffer.alloc(0xd0000, 0xff);
@@ -44,9 +44,9 @@ async function connectWaiting(page: Page, section: string) {
   await openConsole(page, section, b.url);
   await page.getByRole("button", { name: "Bridge", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Connected: Bridge", { timeout: 20_000 });
-  // LINK-62: HELLO says layout 3 firmware, layout 2 chip: the banner, and the records left alone.
+  // LINK-62: HELLO says layout 4 firmware, layout 2 chip: the banner, and the records left alone.
   await expect(banner(page)).toBeVisible();
-  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 3, chip: 2 });
+  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 4, chip: 2 });
 }
 
 /** The radio's channels and zones read back (the Channels table's read). */
@@ -58,7 +58,7 @@ async function readBack(page: Page) {
   });
 }
 
-test("finish the update: layout 2's data backed up, moved and stamped; the radio comes back on layout 3", async ({ page }) => {
+test("finish the update: layout 2's data backed up, moved and stamped; the radio comes back on layout 4", async ({ page }) => {
   await connectWaiting(page, "channels");
   // UPD-16: no record read while the data waits (the Channels page's own read says why).
   await expect(page.locator(".banner").filter({ hasText: "finish the update first" })).toBeVisible({ timeout: 10_000 });
@@ -80,10 +80,10 @@ test("finish the update: layout 2's data backed up, moved and stamped; the radio
   await expect(dialog.getByRole("list", { name: "Notes" })).toContainText("Repeaters 2");
   await dialog.getByRole("button", { name: "Close" }).click();
 
-  // Connected again by itself, on layout 3: no banner, the records there.
+  // Connected again by itself, on layout 4: no banner, the records there.
   await expect(page.getByRole("status")).toContainText("Connected: Bridge", { timeout: 30_000 });
   await expect(banner(page)).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 3, chip: 3 });
+  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 4, chip: 4 });
   const got = await readBack(page);
   expect(got.channels.length).toBe(1000);
   // Zone 5 was deleted on the radio (an empty record): it stays, unnamed, so the numbers after it keep theirs.
@@ -97,7 +97,7 @@ test("finish the update: layout 2's data backed up, moved and stamped; the radio
   expect(got.channels.filter((c) => c[2] === rep2).length).toBe(44);
   expect(got.channels.find((c) => c[0] === 1)?.[1]).toBe("CH 0");
 
-  // The moved radio takes writes again (its store mounted on layout 3; the unnamed zone kept as it was).
+  // The moved radio takes writes again (its store mounted on layout 4; the unnamed zone kept as it was).
   await page.evaluate(() => (window as any).ferrite.channels.edit(1, "name", "Moved OK"));
   const toolbar = page.getByRole("toolbar", { name: "Channels" });
   await toolbar.getByRole("button", { name: /^Write to radio/ }).click();
@@ -125,7 +125,7 @@ test("cut off while writing: nothing lost; Finish the update starts again from C
   if (await page.getByRole("button", { name: "Bridge", exact: true }).isVisible()) await page.getByRole("button", { name: "Bridge", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Connected: Bridge", { timeout: 30_000 });
   await expect(banner(page)).toBeVisible({ timeout: 10_000 });
-  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 3, chip: 255 });
+  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 4, chip: 255 });
   await banner(page).getByRole("button", { name: "Finish the update…" }).click();
   await expect(dialog.locator('[data-k="kept"]')).toContainText("Console has this radio's backup");
   await dialog.getByRole("button", { name: "Finish the update", exact: true }).click();
@@ -154,7 +154,7 @@ test("a power cut right after the stamp's answer: nothing lost; Try again finish
   if (await page.getByRole("button", { name: "Bridge", exact: true }).isVisible()) await page.getByRole("button", { name: "Bridge", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Connected: Bridge", { timeout: 30_000 });
   await expect(banner(page)).toBeVisible({ timeout: 10_000 });
-  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 3, chip: 255 });
+  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 4, chip: 255 });
   // Try again: from Console's copy (the simulator's restarts are plain ones from now on).
   await banner(page).getByRole("button", { name: "Finish the update…" }).click();
   await expect(dialog.locator('[data-k="kept"]')).toContainText("Console has this radio's backup");
@@ -162,7 +162,7 @@ test("a power cut right after the stamp's answer: nothing lost; Try again finish
   await expect(dialog.getByRole("region", { name: "Update finished" })).toBeVisible({ timeout: 200_000 });
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("status")).toContainText("Connected: Bridge", { timeout: 30_000 });
-  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 3, chip: 3 });
+  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 4, chip: 4 });
   const got = await readBack(page);
   expect(got.channels.length).toBe(1000);
   expect(got.zones).toContain("Repeaters 2");
@@ -205,12 +205,12 @@ test("an update whose firmware stores another layout moves the data as part of i
   const wizard = page.getByRole("dialog", { name: "Update Cementite" });
   await wizard.getByRole("checkbox").uncheck(); // the backup kept in Console only (no download)
   await wizard.getByRole("button", { name: "Update", exact: true }).click();
-  // The blocks, the restart, then (HELLO: layout 3 firmware, layout 2 chip) the move, without another click.
+  // The blocks, the restart, then (HELLO: layout 4 firmware, layout 2 chip) the move, without another click.
   await expect(wizard.getByRole("region", { name: "Finish the update" })).toBeVisible({ timeout: 60_000 });
   await expect(wizard.getByRole("region", { name: "Update done" })).toBeVisible({ timeout: 200_000 });
   await expect(wizard.locator('[data-k="moved"]')).toContainText("1,000 channels");
   await wizard.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("status")).toContainText("Connected: Bridge", { timeout: 30_000 });
   await expect(banner(page)).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 3, chip: 3 });
+  expect(await page.evaluate(() => (window as any).ferrite.radio.hello.layouts)).toEqual({ firmware: 4, chip: 4 });
 });

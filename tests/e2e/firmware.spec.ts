@@ -399,7 +399,7 @@ test("firmware: SPI parts cut part way leave the radio half moved (255); install
   // Install again: no data move (it would need a copy), the parts, the stamp: the radio's layouts agree again.
   await update(page);
   await expect(page.getByRole("region", { name: "Update done" })).toBeVisible({ timeout: 120_000 });
-  await expect.poll(() => page.evaluate(() => (window as any).ferrite.radio.hello?.layouts?.chip), { timeout: 20_000 }).toBe(3);
+  await expect.poll(() => page.evaluate(() => (window as any).ferrite.radio.hello?.layouts?.chip), { timeout: 20_000 }).toBe(4);
 });
 
 test("firmware: one frame lost in the SPI parts: a resync and the parts go on (no stall on compression)", async ({ page }) => {
@@ -424,7 +424,7 @@ test("firmware: one frame lost in the SPI parts: a resync and the parts go on (n
   await page.evaluate(() => ((window as any).__dropOne = true));
   await expect(page.getByRole("region", { name: "Update done" })).toBeVisible({ timeout: 120_000 });
   expect(await page.evaluate(() => (window as any).__dropped)).toBe(true);
-  await expect.poll(() => page.evaluate(() => (window as any).ferrite.radio.hello?.layouts?.chip)).toBe(3);
+  await expect.poll(() => page.evaluate(() => (window as any).ferrite.radio.hello?.layouts?.chip)).toBe(4);
 });
 
 test("firmware: a radio on 0.9.4 or earlier is turned off and on before Update (some radios' memory chips stick)", async ({ page }, info) => {

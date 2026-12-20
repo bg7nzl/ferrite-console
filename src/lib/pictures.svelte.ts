@@ -1,20 +1,42 @@
-// SSTV pictures (ferrite manual chapter 27a, SSTV-4): the radio's four picture slots read raw (`DATA_READ`, LINK-59,
-// either link) and a picture to send written into slot 0 (`DATA_WRITE`, LINK-60: the cable only), each checked
-// by its CRC. The slots' format and the write's order: sstv.ts.
+// SSTV pictures (ferrite manual chapter 27a, SSTV-4): the radio's three picture slots read raw (`DATA_READ`,
+// LINK-59, either link) and a picture to send written into slot 0 (`DATA_WRITE`, LINK-60: the cable only), each
+// checked by its CRC. The slots' format and the write's order: sstv.ts.
 import { P } from "./core";
 import type { Link } from "./link";
 import { radio } from "./radio.svelte";
 import { atLeast } from "./version";
 import { crc32 } from "./zip";
-import { decodeHeader, H, HEADER_LEN, pixelsAddr, RECEIVING, ROW, SLOTS, slotAddr, writePlan, sendHeader, PICTURES_FROM, type Header } from "./sstv";
+import {
+  decodeHeader,
+  fromIndexed,
+  fromRgb332,
+  H,
+  HEADER_LEN,
+  PALETTE_LEN,
+  PICTURES_FROM,
+  PICTURES_LAYOUT,
+  PIXEL_INDEXED,
+  pixelsAddr,
+  paletteAddr,
+  RECEIVING,
+  ROW,
+  SLOTS,
+  slotAddr,
+  writePlan,
+  sendHeader,
+  type Header,
+} from "./sstv";
 
-export type Slot = { k: number; header: Header | null; px: Uint8Array | null; rows: number };
+export type Slot = { k: number; header: Header | null; px: Uint8ClampedArray<ArrayBuffer> | null; rows: number };
 
 /** The rows a slot's pixels hold: its lines (all 256 while it's being received; the rest reads as erased). */
 const rowsOf = (h: Header) => (h.lines === RECEIVING ? H : Math.min(h.lines, H));
 
-/** Whether the connected radio's firmware takes picture writes (an older one would start an update: LINK-61). */
-export const canWrite = () => atLeast(radio.hello?.firmware ?? "", PICTURES_FROM);
+/** Whether the connected radio takes picture writes: layout 4's slots, and a firmware new enough to know them. */
+export const canWrite = () => {
+  const l = radio.hello?.layouts;
+  return !!l && l.firmware === PICTURES_LAYOUT && l.chip === PICTURES_LAYOUT && atLeast(radio.hello?.firmware ?? "", PICTURES_FROM);
+};
 
 class Pictures {
   slots = $state.raw<Slot[] | null>(null);
@@ -25,7 +47,7 @@ class Pictures {
   done = $state(0);
   total = $state(0);
   /** The pictures read, by slot, with the header bytes they were read under: unchanged ones aren't read again. */
-  private kept = new Map<number, { key: string; px: Uint8Array }>();
+  private kept = new Map<number, { key: string; px: Uint8ClampedArray<ArrayBuffer> }>();
   private keptFor: Link | null = null;
 
   async read(): Promise<void> {
@@ -41,7 +63,7 @@ class Pictures {
         const raw = await link.dataRead(slotAddr(k), HEADER_LEN);
         heads.push({ k, raw, header: decodeHeader(raw) });
       }
-      this.total = heads.reduce((n, s) => n + (s.header ? rowsOf(s.header) * ROW : 0), 0);
+      this.total = heads.reduce((n, s) => n + (s.header ? rowsOf(s.header) * ROW + (s.header.pixels === PIXEL_INDEXED ? PALETTE_LEN : 0) : 0), 0);
       this.done = 0;
       const slots: Slot[] = [];
       for (const { k, raw, header } of heads) {
@@ -56,14 +78,17 @@ class Pictures {
           slots.push({ k, header, px: null, rows: 0 });
           continue;
         }
-        const key = hex(raw);
+        const palette = header.pixels === PIXEL_INDEXED ? await this.readBytes(link, paletteAddr(k), PALETTE_LEN) : undefined;
+        if (palette) this.done += PALETTE_LEN;
+        const key = hex(raw) + (palette ? hex(palette) : "");
         const kept = this.kept.get(k);
-        let px: Uint8Array;
+        let px: Uint8ClampedArray<ArrayBuffer>;
         if (kept && kept.key === key && header.lines !== RECEIVING) {
           px = kept.px;
           this.done += rows * ROW;
         } else {
-          px = await this.readPixels(link, k, rows * ROW);
+          const rawPx = await this.readPixels(link, k, rows * ROW);
+          px = header.pixels === PIXEL_INDEXED ? fromIndexed(rawPx, palette ?? new Uint8Array(PALETTE_LEN)) : fromRgb332(rawPx);
           this.kept.set(k, { key, px });
         }
         slots.push({ k, header, px, rows });
@@ -74,6 +99,15 @@ class Pictures {
     } finally {
       radio.busy = this.busy = "";
     }
+  }
+
+  private async readBytes(link: Link, at: number, len: number): Promise<Uint8Array> {
+    const out = new Uint8Array(len);
+    for (let o = 0; o < len; o += P.data.READ_MAX) {
+      const n = Math.min(P.data.READ_MAX, len - o);
+      out.set(await link.dataRead(at + o, n), o);
+    }
+    return out;
   }
 
   private async readPixels(link: Link, k: number, len: number): Promise<Uint8Array> {
@@ -91,13 +125,13 @@ class Pictures {
     return px;
   }
 
-  /** SSTV-4.5: `px` (320 x 256 RGB565) into slot `k` (0 or 1) as a picture to send named after `file`. */
-  async write(k: number, px: Uint8Array, file: string): Promise<void> {
+  /** SSTV-4.5: RGBA `px` (320 x 256) into slot `k` (0) as a picture to send named after `file`. */
+  async write(k: number, px: Uint8ClampedArray<ArrayBuffer>, file: string): Promise<void> {
     const link = radio.connectedLink;
     if (!link) return;
     this.error = this.notice = "";
     if (!canWrite()) {
-      this.error = `Writing pictures needs Cementite ${PICTURES_FROM} or newer.`;
+      this.error = `Writing pictures needs Cementite ${PICTURES_FROM} or newer on layout ${PICTURES_LAYOUT}.`;
       return;
     }
     if (radio.kind !== "cable") {
@@ -105,7 +139,7 @@ class Pictures {
       return;
     }
     const h = sendHeader(file);
-    const { body, header } = writePlan(k, px, h);
+    const { body, header, pixels } = writePlan(k, px, h);
     radio.busy = this.busy = `Writing picture ${k + 1}`;
     this.total = body.length + header.length;
     this.done = 0;
@@ -114,8 +148,8 @@ class Pictures {
         await link.data(P.msg.DATA_WRITE, op.payload);
         this.done++;
       }
-      // the pixels checked before the header goes on: a picture that didn't write stays an empty slot
-      if ((await link.dataCrc(pixelsAddr(k), px.length)) !== crc32(px)) throw new Error("the picture read back differently: write it again");
+      // the indexes checked before the palette and header go on: a picture that didn't write stays an empty slot
+      if ((await link.dataCrc(pixelsAddr(k), pixels.length)) !== crc32(pixels)) throw new Error("the picture read back differently: write it again");
       for (const op of header) {
         await link.data(P.msg.DATA_WRITE, op.payload);
         this.done++;
