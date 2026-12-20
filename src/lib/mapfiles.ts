@@ -37,21 +37,37 @@ export function parseMapFileName(name: string): ParsedMapName | null {
   return null;
 }
 
+/** Whether a file's name is a Tianditu tile `.zip` (only the file name is looked at, not the folders). */
+export function isTileZip(name: string): boolean {
+  const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+  const file = slash >= 0 ? name.slice(slash + 1) : name;
+  return file.length > 4 && file.toLowerCase().endsWith(".zip");
+}
+
+const baseName = (name: string) => {
+  const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+  return slash >= 0 ? name.slice(slash + 1) : name;
+};
+
 export type MapFileInput = { name: string; bytes: Uint8Array };
 
 export type MapTile = {
   id: string;
-  /** The bytes of each layer picked, keyed by layer. */
-  layers: Partial<Record<MapLayer, Uint8Array>>;
-  /** The file each picked layer came from. */
-  files: Partial<Record<MapLayer, string>>;
-  /** The layers this tile still needs before it can be packed. */
+  /** The bytes of each layer picked, keyed by layer; absent for a zip tile. */
+  layers?: Partial<Record<MapLayer, Uint8Array>>;
+  /** The file each picked layer came from; absent for a zip tile. */
+  files?: Partial<Record<MapLayer, string>>;
+  /** The layers this tile still needs before it can be packed; empty for a zip tile. */
   missing: MapLayer[];
+  /** A Tianditu tile zip's bytes (converted by the core when packed instead of layers). */
+  zip?: Uint8Array;
+  /** The zip file's name when the tile is one, for the page to show. */
+  zipFile?: string;
 };
 
 export type GroupedMap = {
   tiles: MapTile[];
-  /** Names that aren't one of the five layer files. */
+  /** Names that aren't one of the five layer files or a tile zip. */
   ignored: string[];
   /** Names whose tile and layer were already given by an earlier file (the earlier one is kept). */
   duplicates: string[];
@@ -63,25 +79,40 @@ export function groupMapFiles(files: MapFileInput[]): GroupedMap {
   const ignored: string[] = [];
   const duplicates: string[] = [];
   for (const f of files) {
+    if (isTileZip(f.name)) {
+      const id = baseName(f.name).slice(0, -4);
+      if (byId.has(id)) {
+        duplicates.push(f.name);
+        continue;
+      }
+      byId.set(id, { id, missing: [], zip: f.bytes, zipFile: f.name });
+      continue;
+    }
     const parsed = parseMapFileName(f.name);
     if (!parsed) {
       ignored.push(f.name);
       continue;
     }
     let tile = byId.get(parsed.id);
+    if (tile?.zip !== undefined) {
+      duplicates.push(f.name);
+      continue;
+    }
     if (!tile) {
       tile = { id: parsed.id, layers: {}, files: {}, missing: [] };
       byId.set(parsed.id, tile);
     }
-    if (tile.layers[parsed.layer] !== undefined) {
+    const layers = tile.layers!;
+    const names = tile.files!;
+    if (layers[parsed.layer] !== undefined) {
       duplicates.push(f.name);
       continue;
     }
-    tile.layers[parsed.layer] = f.bytes;
-    tile.files[parsed.layer] = f.name;
+    layers[parsed.layer] = f.bytes;
+    names[parsed.layer] = f.name;
   }
   const tiles = [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  for (const t of tiles) t.missing = MAP_LAYERS.filter((l) => t.layers[l] === undefined);
+  for (const t of tiles) t.missing = t.zip !== undefined ? [] : MAP_LAYERS.filter((l) => t.layers?.[l] === undefined);
   return { tiles, ignored, duplicates };
 }
 
@@ -90,9 +121,9 @@ export function missingText(tile: MapTile): string {
   return tile.missing.map((l) => LAYER_LABEL[l]).join(", ");
 }
 
-/** Whether every tile picked has all five layers. */
+/** Whether every tile picked has all five layers (or is a tile zip, which brings its own). */
 export function allComplete(tiles: MapTile[]): boolean {
-  return tiles.length > 0 && tiles.every((t) => t.missing.length === 0);
+  return tiles.length > 0 && tiles.every((t) => t.zip !== undefined || t.missing.length === 0);
 }
 
 /** `MAP_INFO`'s 13-byte answer (`APRS_MAP_V2_DESIGN.md` §10). */

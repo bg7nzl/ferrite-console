@@ -2,7 +2,7 @@
 
 use ferrite_console_core::{
     airlines, answers, aprs, aprs_settings, arrange, channels, chirp, demo, ffw, firmware, ftxdecode, install, keys,
-    library, lists, liveview, log, migrate, plan, records, sats, session, settings, shape, signature, timing, tmap, ui,
+    library, lists, liveview, log, migrate, plan, records, sats, session, settings, shape, signature, tianmap, timing, tmap, ui,
     uid, wmm, zonecap,
 };
 use std::cell::RefCell;
@@ -1802,6 +1802,32 @@ impl MapImage {
         });
         self.plan = None;
         self.manifest = "null".into();
+    }
+
+    /// Converts a Tianditu tile zip (`core/src/tianmap`) and adds its five source layers; returns `{id, bbox,
+    /// counts}` as JSON (`bbox` is [west, south, east, north] in degrees), or throws the core's reason.
+    pub fn add_zip(&mut self, zip: &[u8]) -> Result<String, JsError> {
+        let c = tianmap::convert(zip).map_err(|e| JsError::new(&e))?;
+        self.add_tile(c.id.clone(), &c.roads, &c.hyda, &c.resa, &c.rail, &c.poi);
+        Ok(json(&serde_json::json!({
+            "id": c.id,
+            "bbox": [c.bbox.0, c.bbox.1, c.bbox.2, c.bbox.3],
+            "counts": {
+                "roads_chains": c.counts.roads_chains,
+                "roads_points": c.counts.roads_points,
+                "hyda_features": c.counts.hyda_features,
+                "hyda_rings": c.counts.hyda_rings,
+                "hyda_points": c.counts.hyda_points,
+                "resa_features": c.counts.resa_features,
+                "resa_rings": c.counts.resa_rings,
+                "resa_points": c.counts.resa_points,
+                "rail_chains": c.counts.rail_chains,
+                "rail_points": c.counts.rail_points,
+                "poi_classes": c.counts.poi_classes,
+                "poi_names": c.counts.poi_names,
+                "poi_points": c.counts.poi_points,
+            },
+        })))
     }
 
     /// Packs the tiles into a TMAP v1 image with the name fonts the page loaded (`set_name_font`,

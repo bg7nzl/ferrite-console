@@ -84,7 +84,7 @@
     {:else if !connected}
       <span>Connect a radio to see and write its map image.</span>
     {:else}
-      <span>Pick the five layer files of each tile, pack them, then write the image to the radio.</span>
+      <span>Pick the five layer files of each tile or a Tianditu tile zip, pack them, then write the image to the radio.</span>
     {/if}
   </div>
   {#if maps.error}<div class="pg-banner" role="alert" data-k="map-error">{maps.error}</div>{/if}
@@ -94,8 +94,8 @@
   <section aria-label="Tile files">
     <h3>Tile files</h3>
     <p class="sub small">
-      Each tile is five files sharing a prefix: `&lt;tile&gt;_roads_best.bin`, `_water_res_hyda.bin`, `_water_res_resa.bin`,
-      `_rail.bin` and `_poi.bin`. Choose them all or drop them here.
+      Each tile is a Tianditu tile zip, dropped directly, or five files sharing a prefix: `&lt;tile&gt;_roads_best.bin`,
+      `_water_res_hyda.bin`, `_water_res_resa.bin`, `_rail.bin` and `_poi.bin`. Choose them all or drop them here.
     </p>
     <label
       class="drop"
@@ -107,9 +107,9 @@
       ondragleave={() => (over = false)}
       ondrop={dropped}
     >
-      <input type="file" multiple accept=".bin" hidden aria-label="Tile layer files" disabled={busy} onchange={picked} />
-      <span class="what">Tile layer files</span>
-      <span>{over ? "Drop them here" : "Drop the .bin files here, or click to choose them"}</span>
+      <input type="file" multiple accept=".bin,.zip" hidden aria-label="Tile files" disabled={busy} onchange={picked} />
+      <span class="what">Tile files</span>
+      <span>{over ? "Drop them here" : "Drop the .bin or .zip files here, or click to choose them"}</span>
     </label>
     {#if maps.ignored.length && !maps.tiles.length}
       <p class="sub small">Ignored: {maps.ignored.join(", ")}</p>
@@ -119,19 +119,28 @@
         {#each maps.tiles as t (t.id)}
           <div class="pic" data-tile={t.id}>
             <div class="cap">
-              <b class="mono">{t.id}</b>
+              <b class="mono">{t.zipFile ?? t.id}</b>
               {#if t.missing.length}<span class="tag amber">{t.missing.length} missing</span>{:else}<span class="tag">ready</span>{/if}
             </div>
-            <ul class="layers">
-              {#each MAP_LAYERS as l (l)}
-                {@const bytes = t.layers[l]}
-                <li class:absent={bytes === undefined} title={t.files[l] ?? "missing"}>
-                  <span>{LAYER_LABEL[l]}</span>
-                  {#if bytes !== undefined}<span class="sub">{bytes.length.toLocaleString()} B</span>{:else}<span class="sub">missing</span>{/if}
+            {#if t.zip}
+              <ul class="layers">
+                <li>
+                  <span>Tianditu tile zip</span>
+                  <span class="sub">{t.zip.length.toLocaleString()} B</span>
                 </li>
-              {/each}
-            </ul>
-            {#if t.missing.length}<p class="sub small" data-k="missing">Missing: {missingText(t)}</p>{/if}
+              </ul>
+            {:else}
+              <ul class="layers">
+                {#each MAP_LAYERS as l (l)}
+                  {@const bytes = t.layers?.[l]}
+                  <li class:absent={bytes === undefined} title={t.files?.[l] ?? "missing"}>
+                    <span>{LAYER_LABEL[l]}</span>
+                    {#if bytes !== undefined}<span class="sub">{bytes.length.toLocaleString()} B</span>{:else}<span class="sub">missing</span>{/if}
+                  </li>
+                {/each}
+              </ul>
+              {#if t.missing.length}<p class="sub small" data-k="missing">Missing: {missingText(t)}</p>{/if}
+            {/if}
           </div>
         {/each}
       </div>

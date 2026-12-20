@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import {
   LAYER_SUFFIX,
   MAP_LAYERS,
+  allComplete,
   decodeMapInfo,
   groupMapFiles,
+  isTileZip,
   missingText,
   parseMapFileName,
 } from "../../src/lib/mapfiles.ts";
@@ -62,6 +64,41 @@ test("mapfiles: a complete tile has nothing missing, and a repeated layer is kep
   assert.equal(missingText(g.tiles[0]), "");
   assert.equal(new TextDecoder().decode(g.tiles[0].layers.poi), "poi");
   assert.deepEqual(g.duplicates, ["abc_poi.bin"]);
+});
+
+test("mapfiles: a Tianditu tile zip is recognised by its file name", () => {
+  assert.equal(isTileZip("f49c001004.zip"), true);
+  assert.equal(isTileZip("tiles/f49c001004.ZIP"), true);
+  assert.equal(isTileZip("C:\\tiles\\f49c001004.zip"), true);
+  assert.equal(isTileZip(".zip"), false);
+  assert.equal(isTileZip("f49c001004_roads_best.bin"), false);
+  assert.equal(isTileZip("f49c001004.zip.txt"), false);
+  assert.equal(parseMapFileName("f49c001004.zip"), null);
+});
+
+test("mapfiles: a zip tile is complete beside a half-complete layer tile", () => {
+  const zip = enc("PK\u0003\u0004");
+  const g = groupMapFiles([
+    { name: "f49c001004.zip", bytes: zip },
+    { name: "t1_rail.bin", bytes: enc("r1") },
+    { name: "t1_poi.bin", bytes: enc("p1") },
+    { name: "notes.txt", bytes: enc("x") },
+  ]);
+  assert.deepEqual(g.ignored, ["notes.txt"]);
+  assert.deepEqual(g.duplicates, []);
+  assert.deepEqual(
+    g.tiles.map((t) => t.id),
+    ["f49c001004", "t1"],
+  );
+  const z = g.tiles[0];
+  assert.equal(z.zip, zip);
+  assert.equal(z.layers, undefined);
+  assert.deepEqual([...z.missing], []);
+  assert.equal(missingText(z), "");
+  assert.equal(allComplete([z]), true);
+  const t1 = g.tiles[1];
+  assert.deepEqual([...t1.missing], ["roads", "hyda", "resa"]);
+  assert.equal(allComplete(g.tiles), false);
 });
 
 test("mapfiles: MAP_INFO decodes its 13-byte little-endian record", () => {

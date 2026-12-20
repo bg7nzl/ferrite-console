@@ -4,7 +4,7 @@ import { MapImage, P, mapCheck, type MapManifest } from "./core";
 import { ensureNameFonts } from "./channels.svelte";
 import { debugLog } from "./debuglog";
 import { RadioError, type Link } from "./link";
-import { allComplete, decodeMapInfo, groupMapFiles, missingText, parseMapFileName, type MapInfo, type MapTile } from "./mapfiles";
+import { allComplete, decodeMapInfo, groupMapFiles, isTileZip, missingText, parseMapFileName, type MapInfo, type MapTile } from "./mapfiles";
 import { radio } from "./radio.svelte";
 import { sleep } from "./transport/types";
 
@@ -98,13 +98,13 @@ class Maps {
     this.manifest = null;
     this.image = null;
     this.done = this.total = 0;
-    const ignored = files.filter((f) => !parseMapFileName(f.name)).map((f) => f.name);
-    const wanted = files.filter((f) => parseMapFileName(f.name));
+    const wanted = files.filter((f) => parseMapFileName(f.name) || isTileZip(f.name));
+    const ignored = files.filter((f) => !parseMapFileName(f.name) && !isTileZip(f.name)).map((f) => f.name);
     if (!wanted.length) {
       this.tiles = [];
       this.ignored = ignored;
       if (files.length) {
-        this.error = "No tile layer files in that selection: choose <tile>_roads_best.bin, _water_res_hyda.bin, _water_res_resa.bin, _rail.bin and _poi.bin.";
+        this.error = "No tile files in that selection: choose a Tianditu tile .zip or <tile>_roads_best.bin, _water_res_hyda.bin, _water_res_resa.bin, _rail.bin and _poi.bin.";
       }
       return;
     }
@@ -146,8 +146,13 @@ class Maps {
       await ensureNameFonts();
       const img = new MapImage();
       for (const t of this.tiles) {
-        img.add_tile(t.id, t.layers.roads!, t.layers.hyda!, t.layers.resa!, t.layers.rail!, t.layers.poi!);
+        if (t.zip !== undefined) {
+          t.id = img.addZip(t.zip).id;
+        } else {
+          img.add_tile(t.id, t.layers!.roads!, t.layers!.hyda!, t.layers!.resa!, t.layers!.rail!, t.layers!.poi!);
+        }
       }
+      this.tiles = [...this.tiles];
       const prev = Math.max(this.held?.generation ?? 0, this.lastGeneration);
       const generation = ((prev + 1) >>> 0) || 1;
       img.pack(generation);

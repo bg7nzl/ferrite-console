@@ -908,8 +908,29 @@ export type MigratePlan = wasm.MigratePlan;
 export const FfwFile = wasm.FfwFile;
 export type FfwFile = wasm.FfwFile;
 /** APRS map v2 (`core/src/tmap`): a tile map image built from source layer files, packed and sent over MAP_WRITE. */
-export const MapImage = wasm.MapImage;
-export type MapImage = wasm.MapImage;
+export type ZipCounts = {
+  roads_chains: number;
+  roads_points: number;
+  hyda_features: number;
+  hyda_rings: number;
+  hyda_points: number;
+  resa_features: number;
+  resa_rings: number;
+  resa_points: number;
+  rail_chains: number;
+  rail_points: number;
+  poi_classes: number;
+  poi_names: number;
+  poi_points: number;
+};
+/** A converted Tianditu tile zip (`core/src/tianmap`): its id, bounds [west, south, east, north] in degrees, counts. */
+export type ZipInfo = { id: string; bbox: [number, number, number, number]; counts: ZipCounts };
+export class MapImage extends wasm.MapImage {
+  /** Converts a Tianditu tile zip and adds its five layers; throws the core's reason when it isn't one. */
+  addZip(bytes: Uint8Array): ZipInfo {
+    return JSON.parse(super.add_zip(bytes));
+  }
+}
 export type MapSeg = { off: number; len: number; crc: number };
 export type MapTileManifest = {
   id: string;
