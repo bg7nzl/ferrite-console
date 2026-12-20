@@ -76,6 +76,28 @@ impl<'a> Cursor<'a> {
         }
         Ok(v as usize)
     }
+
+    /// A POI name's length prefix: below 64 bytes and encoded in one byte (the text table locates the
+    /// pinyin at `poi_off + 2 + zh_len`).
+    fn name_len(&mut self, what: &str, idx: usize) -> Result<usize, String> {
+        let start = self.pos;
+        let v = self.svarint()?;
+        if v < 0 {
+            return Err(format!("name {idx} {what} {v} is negative"));
+        }
+        if v >= 64 {
+            return Err(format!(
+                "name {idx} {what} is {v} bytes, 64 or more (the source length prefix must fit one byte)"
+            ));
+        }
+        if self.pos - start != 1 {
+            return Err(format!(
+                "name {idx} {what} length prefix is {} bytes, not one",
+                self.pos - start
+            ));
+        }
+        Ok(v as usize)
+    }
 }
 
 /// One RN string table entry: its bytes and their offset from the start of the roads segment.
@@ -180,7 +202,14 @@ fn decode_roads_inner(data: &[u8]) -> Result<Roads, String> {
     }
     let mut chains: Vec<RoadChain> = Vec::new();
     while c.pos < c.b.len() {
-        let n = c.count("chain point count", 2, MAX_CHAIN as i32)?;
+        let nv = c.svarint()?;
+        if nv > MAX_CHAIN as i32 {
+            return Err(format!("chain has {nv} points, more than the radio's limit of {MAX_CHAIN}"));
+        }
+        if !(2..=MAX_CHAIN as i32).contains(&nv) {
+            return Err(format!("chain point count {nv} is outside 2..={MAX_CHAIN}"));
+        }
+        let n = nv as usize;
         let edges = n - 1;
         let tag = c.u8()?;
         let mut classes = Vec::with_capacity(edges);
@@ -358,7 +387,14 @@ pub fn decode_rail(data: &[u8]) -> Result<Rail, String> {
     let mut chains = Vec::new();
     let wrap = |e: String| format!("rail: {e}");
     while c.pos < c.b.len() {
-        let n = c.count("chain point count", 2, MAX_CHAIN as i32).map_err(wrap)?;
+        let nv = c.svarint().map_err(wrap)?;
+        if nv > MAX_CHAIN as i32 {
+            return Err(wrap(format!("chain has {nv} points, more than the radio's limit of {MAX_CHAIN}")));
+        }
+        if !(2..=MAX_CHAIN as i32).contains(&nv) {
+            return Err(wrap(format!("chain point count {nv} is outside 2..={MAX_CHAIN}")));
+        }
+        let n = nv as usize;
         let mut points = Vec::with_capacity(n);
         let (mut x, mut y) = (0i32, 0i32);
         for _ in 0..n {
@@ -401,10 +437,10 @@ fn decode_poi_inner(data: &[u8]) -> Result<Poi, String> {
     let mut names = Vec::with_capacity(nnames);
     for i in 0..nnames {
         let record_off = u32::try_from(c.pos).map_err(|_| "segment longer than 4 GiB".to_string())?;
-        let zh_len = c.count("zh_len", 0, 127)?;
+        let zh_len = c.name_len("Chinese name (zh_len)", i)?;
         let zh_bytes = c.take(zh_len)?;
         let zh = std::str::from_utf8(zh_bytes).map_err(|_| format!("name {i} is not UTF-8"))?.to_string();
-        let py_len = c.count("py_len", 0, 127)?;
+        let py_len = c.name_len("pinyin (py_len)", i)?;
         let pinyin_off = u32::try_from(c.pos).map_err(|_| "segment longer than 4 GiB".to_string())?;
         let py_bytes = c.take(py_len)?;
         if !py_bytes.is_ascii() {
@@ -674,5 +710,50 @@ mod tests {
         bad.push(0xC3);
         put(&mut bad, 0);
         assert!(decode_poi(&bad).unwrap_err().contains("ASCII"));
+    }
+
+    #[test]
+    fn overlong_chains_and_long_names_are_refused() {
+        let pts: Vec<(i32, i32)> = (0..=128).map(|i| (i, 0)).collect();
+        let bad = roads(&[("G1", 0, &pts)]);
+        let err = decode_roads(&bad).unwrap_err();
+        assert!(err.contains("128") && err.contains("129"), "{err}");
+
+        let mut rail = Vec::new();
+        put(&mut rail, 129);
+        let (mut x, mut y) = (0, 0);
+        for i in 0..129 {
+            put(&mut rail, i - x);
+            put(&mut rail, -y);
+            x = i;
+            y = 0;
+        }
+        let err = decode_rail(&rail).unwrap_err();
+        assert!(err.contains("128") && err.contains("129"), "{err}");
+
+        for (zh, py) in [("a".repeat(64), "A".to_string()), ("三".to_string(), "a".repeat(64))] {
+            let mut bad = vec![2u8];
+            put(&mut bad, 0);
+            put(&mut bad, 1);
+            put(&mut bad, zh.len() as i32);
+            bad.extend_from_slice(zh.as_bytes());
+            put(&mut bad, py.len() as i32);
+            bad.extend_from_slice(py.as_bytes());
+            put(&mut bad, 0);
+            let err = decode_poi(&bad).unwrap_err();
+            assert!(err.contains("64 or more"), "{err}");
+        }
+
+        // A length prefix that is not one byte is refused even when its value is small.
+        let mut bad = vec![2u8];
+        put(&mut bad, 0);
+        put(&mut bad, 1);
+        bad.extend_from_slice(&[0x86, 0x00]); // zh_len 3 in two bytes
+        bad.extend_from_slice("三".as_bytes());
+        put(&mut bad, 1);
+        bad.push(b'A');
+        put(&mut bad, 0);
+        let err = decode_poi(&bad).unwrap_err();
+        assert!(err.contains("not one"), "{err}");
     }
 }

@@ -47,7 +47,7 @@ test("mapfiles: files group by tile and the missing layers are named", () => {
   assert.deepEqual([...t1.missing], ["roads", "hyda", "resa"]);
   assert.equal(new TextDecoder().decode(t1.layers.rail), "r1");
   assert.equal(t1.files.poi, "t1_poi.bin");
-  assert.equal(missingText(t1), "Roads, Water (hyda), Water (resa)");
+  assert.equal(missingText(t1), "Roads, Water (hyda), Residential (resa)");
   const t2 = g.tiles[1];
   assert.deepEqual([...t2.missing], ["roads", "resa", "rail", "poi"]);
   assert.equal(t2.layers.hyda?.length, 2);

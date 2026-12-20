@@ -715,6 +715,50 @@ mod tests {
     }
 
     #[test]
+    fn overlong_chains_and_long_names_are_refused() {
+        let mut roads = vec![3u8];
+        put(&mut roads, 1);
+        put(&mut roads, 2);
+        roads.extend_from_slice(b"G1");
+        put(&mut roads, 129);
+        roads.push(0);
+        put(&mut roads, 1);
+        let (mut x, mut y) = (0, 0);
+        for i in 0..129 {
+            put(&mut roads, i - x);
+            put(&mut roads, -y);
+            x = i;
+            y = 0;
+        }
+        let mut t = tile("t1", empty_poi());
+        t.roads = roads;
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
+        assert!(err.contains("128") && err.contains("roads"), "{err}");
+
+        let mut rail = Vec::new();
+        put(&mut rail, 129);
+        let (mut x, mut y) = (0, 0);
+        for i in 0..129 {
+            put(&mut rail, i - x);
+            put(&mut rail, -y);
+            x = i;
+            y = 0;
+        }
+        let mut t = tile("t1", empty_poi());
+        t.rail = rail;
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
+        assert!(err.contains("128") && err.contains("rail"), "{err}");
+
+        let long = "a".repeat(64);
+        let t = tile("t1", poi(&[], &[(&long, "A")], &[]));
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
+        assert!(err.contains("64 or more") && err.contains("poi"), "{err}");
+        let t = tile("t1", poi(&[], &[("三", &long)], &[]));
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
+        assert!(err.contains("64 or more") && err.contains("poi"), "{err}");
+    }
+
+    #[test]
     fn budget_overflow_is_an_error_not_a_truncation() {
         // One valid 3-point ring? No: a ring with ~500k alternating points is a valid ~1 MB polygon layer.
         let n = 500_000i32;

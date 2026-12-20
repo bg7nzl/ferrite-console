@@ -3,7 +3,7 @@
 //! the manifest it can read from the image.
 
 use crate::firmware::crc32;
-use crate::tmap::anchors::AnchorRecord;
+use crate::tmap::anchors::{prefix_prio, AnchorRecord};
 use crate::tmap::format::{
     align4, le16, le32, Header, Seg, ANCHORS, ANCHOR_LEN, DIR_OFF, GLYPH_MAGIC, HEADER_LEN, HYDA, POI, RAIL, RESA,
     ROADS, SEGMENTS, TEXT, TILE_LEN,
@@ -19,7 +19,50 @@ fn seg_info(s: Seg) -> SegInfo {
     SegInfo { off: s.off, len: s.len, crc: s.crc }
 }
 
-fn validate_glyphs(image: &[u8], header: &Header) -> Result<(u16, u16), String> {
+struct GlyphInfo {
+    ascent: u16,
+    descent: u16,
+    advances: Vec<u8>,
+}
+
+/// Decodes one glyph bitmap row by row with the radio's `ferrite_ui::font4::rle_row` rules and refuses one
+/// that runs out of data, leaves a row short, or has bytes left over.
+fn check_glyph_rle(bits: &[u8], w: u8, h: u8, i: usize) -> Result<(), String> {
+    let w = w as usize;
+    let mut pos = 0usize;
+    for row in 0..h as usize {
+        let mut x = 0usize;
+        while x < w {
+            let Some(&t) = bits.get(pos) else {
+                return Err(format!(
+                    "glyph {i}: bitmap runs out of data or leaves row {row} short ({x} of {w} pixels)"
+                ));
+            };
+            pos += 1;
+            match t >> 6 {
+                0 | 1 => {
+                    let n = (t & 63) as usize + 1;
+                    x += n.min(w - x);
+                }
+                _ => {
+                    let n = (t & 127) as usize + 1;
+                    let need = n.div_ceil(2);
+                    if pos.checked_add(need).is_none_or(|end| end > bits.len()) {
+                        return Err(format!("glyph {i}: bitmap literal runs out of data in row {row}"));
+                    }
+                    pos += need;
+                    x += n.min(w - x);
+                }
+            }
+        }
+    }
+    if pos != bits.len() {
+        return Err(format!("glyph {i}: bitmap has {} bytes after its {h} rows", bits.len() - pos));
+    }
+    Ok(())
+}
+
+fn validate_glyphs(image: &[u8], header: &Header) -> Result<GlyphInfo, String> {
     let g = header.glyph;
     let bytes = &image[g.off as usize..(g.off as usize + g.len as usize)];
     if bytes.len() < 32 {
@@ -55,6 +98,7 @@ fn validate_glyphs(image: &[u8], header: &Header) -> Result<(u16, u16), String> 
     let mut expected = data_off;
     let mut ascent = 0i32;
     let mut descent = 0i32;
+    let mut advances = Vec::with_capacity(count as usize);
     for i in 0..count as usize {
         let d = &bytes[32 + i * 12..32 + (i + 1) * 12];
         let (w, h, y, adv) = (d[0], d[1], d[3] as i8, d[4]);
@@ -75,6 +119,8 @@ fn validate_glyphs(image: &[u8], header: &Header) -> Result<(u16, u16), String> 
         if off != expected || off as u64 + rle_len as u64 > bytes.len() as u64 {
             return Err(format!("glyph {i}: bitmap offset {off} is not {expected} or is past the segment"));
         }
+        check_glyph_rle(&bytes[off as usize..(off + rle_len) as usize], w, h, i)?;
+        advances.push(adv);
         expected += rle_len;
         ascent = ascent.max(-(y as i32));
         descent = descent.max(h as i32 + y as i32);
@@ -87,7 +133,7 @@ fn validate_glyphs(image: &[u8], header: &Header) -> Result<(u16, u16), String> 
             "glyph segment: metrics ascent {stored_ascent} descent {stored_descent} disagree with the glyphs"
         ));
     }
-    Ok((stored_ascent as u16, stored_descent as u16))
+    Ok(GlyphInfo { ascent: stored_ascent as u16, descent: stored_descent as u16, advances })
 }
 
 struct TextCheck {
@@ -99,8 +145,18 @@ fn validate_text(
     poi: &layers::Poi,
     n_names: usize,
     glyph_count: u32,
+    glyph_advances: &[u8],
+    class_mode: &[u8; 10],
     tile_label: &str,
 ) -> Result<TextCheck, String> {
+    let mut utf8_names = vec![false; n_names];
+    for p in &poi.points {
+        let code = poi.classes[p.class_id];
+        let ci = layers::class_index(code).ok_or_else(|| format!("{tile_label}: POI class is not canonical"))?;
+        if class_mode[ci] == 1 {
+            utf8_names[p.name_id] = true;
+        }
+    }
     let table_len = 2 * (n_names + 1);
     if text.len() < table_len || table_len > u16::MAX as usize {
         return Err(format!("{tile_label}: text segment of {} bytes cannot hold {n_names} offsets", text.len()));
@@ -145,8 +201,21 @@ fn validate_text(
         if e[3] as usize != name.zh_len || e[4] as usize != name.py_len {
             return Err(format!("{tile_label}: text entry {i} lengths disagree with the POI name table"));
         }
+        if e[3] >= 64 || e[4] >= 64 {
+            return Err(format!(
+                "{tile_label}: text entry {i} name lengths {} and {} must be below 64 (one-byte source prefixes)",
+                e[3], e[4]
+            ));
+        }
         if poi_off != name.record_off {
             return Err(format!("{tile_label}: text entry {i} poi_off {poi_off} is not {}", name.record_off));
+        }
+        let expected_pinyin = poi_off as u64 + 2 + e[3] as u64;
+        if name.pinyin_off as u64 != expected_pinyin {
+            return Err(format!(
+                "{tile_label}: text entry {i} pinyin is at {}, not poi_off + 2 + zh_len = {expected_pinyin}",
+                name.pinyin_off
+            ));
         }
         let has_fffd = name.zh.contains('\u{FFFD}');
         if has_fffd != (flags & 2 != 0) {
@@ -177,12 +246,22 @@ fn validate_text(
         if initials != pinyin::initials(&name.py) {
             return Err(format!("{tile_label}: text entry {i} initials disagree with the pinyin"));
         }
+        let mut glyph_adv = 0u32;
         for k in 0..n_glyph {
             let at = 12 + n_init + 2 * k;
             let id = le16(e, at);
             if id == 0xFFFF || id as u32 >= glyph_count {
                 return Err(format!("{tile_label}: text entry {i} glyph {id} is outside 0..{glyph_count}"));
             }
+            glyph_adv += glyph_advances[id as usize] as u32;
+        }
+        if glyph_adv != adv as u32 {
+            return Err(format!(
+                "{tile_label}: text entry {i} advance {adv} is not the sum of its glyphs' advances {glyph_adv}"
+            ));
+        }
+        if utf8_names[i] && n_glyph == 0 {
+            return Err(format!("{tile_label}: text entry {i} is used by a UTF-8 class but has no glyphs"));
         }
     }
     Ok(TextCheck { fffd_names })
@@ -245,8 +324,11 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
         }
         tiles.push(t);
     }
-    let (glyph_ascent, glyph_descent) =
-        if header.glyph.len > 0 { validate_glyphs(&image[..total], &header)? } else { (0, 0) };
+    let glyph_info = if header.glyph.len > 0 {
+        validate_glyphs(&image[..total], &header)?
+    } else {
+        GlyphInfo { ascent: 0, descent: 0, advances: Vec::new() }
+    };
     // Validate the glyph segment CRC too.
     if header.glyph.len > 0 {
         let g = header.glyph;
@@ -283,6 +365,9 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
             bytes.push(b);
         }
         let roads = layers::decode_roads(bytes[ROADS]).map_err(|e| format!("check: tile {id}: {e}"))?;
+        layers::decode_hyda(bytes[HYDA]).map_err(|e| format!("check: tile {id}: {e}"))?;
+        layers::decode_resa(bytes[RESA]).map_err(|e| format!("check: tile {id}: {e}"))?;
+        layers::decode_rail(bytes[RAIL]).map_err(|e| format!("check: tile {id}: {e}"))?;
         let poi = layers::decode_poi(bytes[POI]).map_err(|e| format!("check: tile {id}: {e}"))?;
         if poi.names.len() != t.n_names as usize {
             return Err(format!("check: tile {id}: text entries {} != POI names {}", t.n_names, poi.names.len()));
@@ -291,7 +376,17 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
         if anchors_bytes.len() != t.n_anchors as usize * ANCHOR_LEN as usize {
             return Err(format!("check: tile {id}: anchor table length mismatch"));
         }
+        let mut used_ascii: HashSet<Vec<u8>> = HashSet::new();
+        for ch in &roads.chains {
+            for rn in ch.rn.iter().flatten() {
+                let b = &roads.strings[*rn].bytes;
+                if !b.is_empty() && b.len() <= 8 && b.is_ascii() {
+                    used_ascii.insert(b.clone());
+                }
+            }
+        }
         let mut seen_rn: HashSet<Vec<u8>> = HashSet::new();
+        let mut prev_key: Option<(u8, u8, Vec<u8>, u16, u16)> = None;
         let bw = t.x1 as i64 - t.x0 as i64;
         let bh = t.y1 as i64 - t.y0 as i64;
         for j in 0..t.n_anchors as usize {
@@ -312,11 +407,48 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
             if !roads.strings.iter().any(|s| s.off as usize == off && s.bytes == rn) {
                 return Err(format!("check: tile {id}: anchor {j} does not point at an RN string"));
             }
+            let want_prio = prefix_prio(rn);
+            if r.prio != want_prio {
+                return Err(format!(
+                    "check: tile {id}: anchor {j} priority {} does not match RN \"{}\" ({want_prio})",
+                    r.prio,
+                    String::from_utf8_lossy(rn)
+                ));
+            }
+            let key = (r.class, r.prio, rn.to_vec(), r.x_rel, r.y_rel);
+            if let Some(prev) = &prev_key {
+                if *prev > key {
+                    return Err(format!(
+                        "check: tile {id}: anchor {j} is out of (class, prio, RN, x, y) order"
+                    ));
+                }
+            }
+            prev_key = Some(key);
             if r.x_rel as i64 > bw || r.y_rel as i64 > bh {
                 return Err(format!("check: tile {id}: anchor {j} lies outside the tile bbox"));
             }
         }
-        let text_check = validate_text(bytes[TEXT], &poi, t.n_names as usize, header.glyph_count, &id)?;
+        if let Some(rn) = used_ascii.difference(&seen_rn).next() {
+            return Err(format!(
+                "check: tile {id}: no anchor record for ASCII RN \"{}\"",
+                String::from_utf8_lossy(rn)
+            ));
+        }
+        if let Some(rn) = seen_rn.difference(&used_ascii).next() {
+            return Err(format!(
+                "check: tile {id}: anchor RN \"{}\" is not an ASCII RN used by the tile's roads",
+                String::from_utf8_lossy(rn)
+            ));
+        }
+        let text_check = validate_text(
+            bytes[TEXT],
+            &poi,
+            t.n_names as usize,
+            header.glyph_count,
+            &glyph_info.advances,
+            &header.class_mode,
+            &id,
+        )?;
         let mut skipped: Vec<String> = Vec::new();
         let mut skipped_seen: HashSet<Vec<u8>> = HashSet::new();
         for ch in &roads.chains {
@@ -382,8 +514,8 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
         class_modes,
         glyphs: GlyphManifest {
             count: header.glyph_count,
-            ascent: glyph_ascent,
-            descent: glyph_descent,
+            ascent: glyph_info.ascent,
+            descent: glyph_info.descent,
             seg: seg_info(header.glyph),
         },
         tiles: tile_manifests,
@@ -422,9 +554,93 @@ mod tests {
     }
 
     fn reseal_dir(img: &mut [u8]) {
-        let crc = crc32(&img[4096..4096 + 128]);
+        let ntiles = u16::from_le_bytes([img[16], img[17]]) as usize;
+        let crc = crc32(&img[4096..4096 + ntiles * 128]);
         img[28..32].copy_from_slice(&crc.to_le_bytes());
         reseal_header(img);
+    }
+
+    fn put_svarint(buf: &mut Vec<u8>, v: i32) {
+        let mut u = ((v << 1) ^ (v >> 31)) as u32;
+        loop {
+            let b = (u & 0x7F) as u8;
+            u >>= 7;
+            if u == 0 {
+                buf.push(b);
+                return;
+            }
+            buf.push(b | 0x80);
+        }
+    }
+
+    fn tile0(img: &[u8]) -> crate::tmap::format::Tile {
+        crate::tmap::format::Tile::decode(&img[4096..4224]).expect("tile 0")
+    }
+
+    fn reseal_tile_seg(img: &mut [u8], k: usize) {
+        let s = tile0(img).seg[k];
+        let crc = crc32(&img[s.off as usize..(s.off + s.len) as usize]);
+        img[4096 + 32 + k * 12 + 8..4096 + 32 + k * 12 + 12].copy_from_slice(&crc.to_le_bytes());
+        reseal_dir(img);
+    }
+
+    fn reseal_glyph(img: &mut [u8]) {
+        let off = u32::from_le_bytes(img[32..36].try_into().unwrap()) as usize;
+        let len = u32::from_le_bytes(img[36..40].try_into().unwrap()) as usize;
+        let crc = crc32(&img[off..off + len]);
+        img[40..44].copy_from_slice(&crc.to_le_bytes());
+        reseal_header(img);
+    }
+
+    fn fonts() -> crate::shape::FontBook {
+        crate::shape::FontBook::from_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts"))
+            .expect("fonts")
+    }
+
+    fn pack_one(
+        roads: Vec<u8>,
+        hyda: Vec<u8>,
+        resa: Vec<u8>,
+        rail: Vec<u8>,
+        poi: Vec<u8>,
+        with_fonts: bool,
+    ) -> Vec<u8> {
+        let t = TileInput { id: "t1".into(), roads, hyda, resa, rail, poi };
+        let opts = PackOptions { fonts: if with_fonts { Some(fonts()) } else { None }, generation: 1 };
+        pack(&[t], &opts).unwrap().image
+    }
+
+    fn square_polygon() -> Vec<u8> {
+        let mut b = Vec::new();
+        put_svarint(&mut b, 1);
+        put_svarint(&mut b, 4);
+        let pts = [(0, 0), (0, 10), (10, 10), (10, 0)];
+        let (mut x, mut y) = (0, 0);
+        for (nx, ny) in pts {
+            put_svarint(&mut b, nx - x);
+            put_svarint(&mut b, ny - y);
+            x = nx;
+            y = ny;
+        }
+        b
+    }
+
+    fn poi_with_one_name(code: &str, zh: &str, py: &str) -> Vec<u8> {
+        let mut b = vec![2u8];
+        put_svarint(&mut b, 1);
+        put_svarint(&mut b, 2);
+        b.extend_from_slice(code.as_bytes());
+        put_svarint(&mut b, 1);
+        put_svarint(&mut b, zh.len() as i32);
+        b.extend_from_slice(zh.as_bytes());
+        put_svarint(&mut b, py.len() as i32);
+        b.extend_from_slice(py.as_bytes());
+        put_svarint(&mut b, 1);
+        put_svarint(&mut b, 0);
+        put_svarint(&mut b, 0);
+        put_svarint(&mut b, 10);
+        put_svarint(&mut b, 10);
+        b
     }
 
     #[test]
@@ -579,5 +795,180 @@ mod tests {
         bad[40..44].copy_from_slice(&0u32.to_le_bytes());
         reseal_header(&mut bad);
         assert!(check(&bad).is_err());
+    }
+
+    #[test]
+    fn malformed_hyda_resa_and_rail_are_refused() {
+        for (k, name) in [(HYDA, "hyda"), (RESA, "resa")] {
+            let hyda = if k == HYDA { square_polygon() } else { Vec::new() };
+            let resa = if k == RESA { square_polygon() } else { Vec::new() };
+            let img = pack_one(empty_roads(), hyda, resa, Vec::new(), empty_poi(), false);
+            assert!(check(&img).is_ok(), "{name} base");
+            let mut bad = img;
+            let s = tile0(&bad).seg[k];
+            bad[s.off as usize] = 0; // feature ring count 0
+            reseal_tile_seg(&mut bad, k);
+            let err = check(&bad).unwrap_err();
+            assert!(err.contains(name), "{err}");
+        }
+
+        let mut rail = Vec::new();
+        put_svarint(&mut rail, 2);
+        put_svarint(&mut rail, 0);
+        put_svarint(&mut rail, 0);
+        put_svarint(&mut rail, 1);
+        put_svarint(&mut rail, 1);
+        let img = pack_one(empty_roads(), Vec::new(), Vec::new(), rail, empty_poi(), false);
+        assert!(check(&img).is_ok());
+        let mut bad = img;
+        let s = tile0(&bad).seg[RAIL];
+        bad[s.off as usize] = 2; // chain point count 1
+        reseal_tile_seg(&mut bad, RAIL);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("rail"), "{err}");
+    }
+
+    #[test]
+    fn malformed_text_name_prefix_and_pinyin_location_are_refused() {
+        let mut poi = vec![2u8];
+        put_svarint(&mut poi, 0);
+        put_svarint(&mut poi, 1);
+        put_svarint(&mut poi, 3);
+        poi.extend_from_slice("三".as_bytes());
+        put_svarint(&mut poi, 3);
+        poi.extend_from_slice(b"A B");
+        put_svarint(&mut poi, 0);
+        let img = pack_one(empty_roads(), Vec::new(), Vec::new(), Vec::new(), poi, false);
+        assert!(check(&img).is_ok());
+
+        let mut bad = img.clone();
+        let p = tile0(&bad).seg[POI];
+        let new_poi = [2u8, 0, 2, 0x86, 0x00, 0xE4, 0xB8, 0x89, 0x04, b'A', b'B', 0];
+        assert_eq!(p.len as usize, new_poi.len());
+        bad[p.off as usize..(p.off + p.len) as usize].copy_from_slice(&new_poi);
+        // The text entry now says py_len 2 ("AB") instead of 3 ("A B").
+        let text = tile0(&bad).seg[TEXT];
+        let at = text.off as usize;
+        let entry = at + u16::from_le_bytes([bad[at], bad[at + 1]]) as usize;
+        bad[entry + 4] = 2;
+        reseal_tile_seg(&mut bad, POI);
+        reseal_tile_seg(&mut bad, TEXT);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("not one") || err.contains("pinyin"), "{err}");
+    }
+
+    #[test]
+    fn a_glyph_bitmap_that_runs_out_of_data_is_refused() {
+        let poi = poi_with_one_name("AD", "三水", "Sanshui");
+        let img = pack_one(empty_roads(), Vec::new(), Vec::new(), Vec::new(), poi, true);
+        assert!(check(&img).is_ok());
+        let mut bad = img;
+        let goff = u32::from_le_bytes(bad[32..36].try_into().unwrap()) as usize;
+        let count = u32::from_le_bytes(bad[44..48].try_into().unwrap()) as usize;
+        let mut chosen = None;
+        for i in 0..count {
+            let d = &bad[goff + 32 + i * 12..goff + 44 + i * 12];
+            let w = d[0] as usize;
+            let h = d[1] as usize;
+            let rle_len = le16(d, 6) as usize;
+            let off = le32(d, 8) as usize;
+            if w * h > rle_len {
+                chosen = Some((off, rle_len));
+                break;
+            }
+        }
+        let (off, rle_len) = chosen.expect("a glyph bitmap with fewer bytes than pixels");
+        // 00nnnnnn tokens are one-pixel empty runs: they cannot fill w×h pixels in fewer bytes than pixels.
+        for b in &mut bad[goff + off..goff + off + rle_len] {
+            *b = 0;
+        }
+        reseal_glyph(&mut bad);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("glyph"), "{err}");
+    }
+
+    fn two_road_chains_and_unused() -> Vec<u8> {
+        let mut roads = vec![3u8];
+        put_svarint(&mut roads, 3);
+        for s in ["G1", "G2", "G9"] {
+            put_svarint(&mut roads, s.len() as i32);
+            roads.extend_from_slice(s.as_bytes());
+        }
+        for (idx, y) in [(0i32, 0i32), (1, 10)] {
+            put_svarint(&mut roads, 2);
+            roads.push(0);
+            put_svarint(&mut roads, idx + 1);
+            put_svarint(&mut roads, 0);
+            put_svarint(&mut roads, y);
+            put_svarint(&mut roads, 1);
+            put_svarint(&mut roads, 0);
+        }
+        roads
+    }
+
+    #[test]
+    fn anchor_order_priority_class_and_coverage_are_checked() {
+        let img = pack_one(two_road_chains_and_unused(), Vec::new(), Vec::new(), Vec::new(), empty_poi(), false);
+        assert!(check(&img).is_ok());
+        let ao = tile0(&img).seg[ANCHORS].off as usize;
+
+        let mut bad = img.clone();
+        bad[ao + 10] = 1; // G1's priority is 0
+        reseal_tile_seg(&mut bad, ANCHORS);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("priority"), "{err}");
+
+        let mut bad = img.clone();
+        let mut a = [0u8; 12];
+        a.copy_from_slice(&bad[ao..ao + 12]);
+        bad.copy_within(ao + 12..ao + 24, ao);
+        bad[ao + 12..ao + 24].copy_from_slice(&a);
+        reseal_tile_seg(&mut bad, ANCHORS);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("order"), "{err}");
+
+        let mut bad = img.clone();
+        bad[ao + 9] = 3;
+        reseal_tile_seg(&mut bad, ANCHORS);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("class"), "{err}");
+
+        let mut bad = img;
+        let roads_seg = tile0(&bad).seg[ROADS];
+        let roads =
+            layers::decode_roads(&bad[roads_seg.off as usize..(roads_seg.off + roads_seg.len) as usize]).unwrap();
+        let g9 = roads.strings.iter().find(|s| s.bytes == b"G9").unwrap().off;
+        let rec = ao + 12; // G2's record now points at the unused G9
+        bad[rec + 4..rec + 8].copy_from_slice(&g9.to_le_bytes());
+        bad[rec + 8] = 2;
+        bad[rec + 10] = 0;
+        reseal_tile_seg(&mut bad, ANCHORS);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("no anchor") || err.contains("G2"), "{err}");
+    }
+
+    #[test]
+    fn advances_and_utf8_glyph_presence_are_checked() {
+        let poi = poi_with_one_name("AD", "三水", "Sanshui");
+        let img = pack_one(empty_roads(), Vec::new(), Vec::new(), Vec::new(), poi, true);
+        assert!(check(&img).is_ok());
+        let mut bad = img;
+        let text = tile0(&bad).seg[TEXT];
+        let at = text.off as usize;
+        let entry = at + u16::from_le_bytes([bad[at], bad[at + 1]]) as usize;
+        let adv = u16::from_le_bytes([bad[entry + 6], bad[entry + 7]]);
+        bad[entry + 6..entry + 8].copy_from_slice(&(adv + 1).to_le_bytes());
+        reseal_tile_seg(&mut bad, TEXT);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("advance"), "{err}");
+
+        // AE fell back to pinyin (missing glyph), so its names have no glyphs; saying AE is UTF-8 must be refused.
+        let poi = poi_with_one_name("AE", "三\u{10FFFF}", "San");
+        let mut bad = pack_one(empty_roads(), Vec::new(), Vec::new(), Vec::new(), poi, true);
+        assert!(check(&bad).is_ok());
+        bad[48 + 1] = 1; // canonical class 1 is AE
+        reseal_header(&mut bad);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("UTF-8") || err.contains("glyphs"), "{err}");
     }
 }

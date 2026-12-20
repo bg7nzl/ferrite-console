@@ -100,8 +100,8 @@ Label priority (lowest number wins), from the plan §1.1:
 | 118 | 2 | n_names | entries in the text table (the POI layer's name-table size) |
 | 120 | 8 | reserved | 0 |
 
-The bbox is the smallest rectangle containing every coordinate of the tile's five layers (so a tile with no
-geometry still has a bbox; an empty tile gets the bbox of its sheet). `x1 - x0` and `y1 - y0` are at most 65,535.
+The bbox is the smallest rectangle containing every coordinate of the tile's five layers. A tile with no geometry
+has the bbox `(0, 0, 0, 0)` (the layer files carry no sheet bounds). `x1 - x0` and `y1 - y0` are at most 65,535.
 Tiles are listed in any order; adjacency is not required.
 
 ## 3. Segments
@@ -154,8 +154,8 @@ Each entry describes the POI-layer name with the same index:
 | 0 | 1 | n_init | length of the initials string (0..=16) |
 | 1 | 1 | n_glyph | glyphs of the UTF-8 rendering (0..=32) |
 | 2 | 1 | flags | bit 0: glyphs are present; bit 1: the name holds a U+FFFD placeholder |
-| 3 | 1 | zh_len | UTF-8 byte length of the Chinese name in the POI layer (< 128) |
-| 4 | 1 | py_len | byte length of the pinyin in the POI layer (< 128) |
+| 3 | 1 | zh_len | UTF-8 byte length of the Chinese name in the POI layer (< 64) |
+| 4 | 1 | py_len | byte length of the pinyin in the POI layer (< 64) |
 | 5 | 1 | reserved | 0 |
 | 6 | 2 | adv | advance of the whole glyph run in pixels (0 without glyphs) |
 | 8 | 4 | poi_off | offset of the name record from the start of the tile's POI segment; its pinyin bytes are at `poi_off + 2 + zh_len` (both length prefixes are one byte) |
@@ -163,9 +163,9 @@ Each entry describes the POI-layer name with the same index:
 | … | 2 × n_glyph | glyphs | glyph indices into the glyph segment (`u16` each) |
 
 The initials come from the data pinyin alone (§5.3): the same string the full-pinyin label shows, so the two can
-never disagree. The glyphs are the shaped Chinese name at 12 px Bold; they are present for every name, whatever
-the class's text mode, so a class can be switched without repacking (the packer only stores glyphs for names it
-shaped).
+never disagree. Glyphs are stored only for the names of the classes that end up UTF-8 (§5.2): a text entry of a
+class in pinyin mode has `n_glyph = 0`, bit 0 of `flags` clear and `adv = 0`. A name used by a UTF-8 class has
+glyphs, and `adv` is the sum of those glyphs' advances.
 
 ### 3.4 Glyph segment (one per image)
 
@@ -244,9 +244,11 @@ The packer takes any set of tile prefixes (adjacent or not, one or many). For ea
 - Every layer decodes to its end with the source format's rules (§3.1), including the sort orders. The net-area
   key is computed on the quantized integer coordinates, as `build_water_res.py` does.
 - Polygon rings: at least 3 points, no repeated closing point.
+- Road and rail chains have at most 128 points (the radio's `MAX_CHAIN`).
 - Road class runs and RN runs sum to `N - 1`; RN indices are in range; coordinates are inside the bbox.
 - POI: classes are from the canonical ten; `class_id` and `name_id` are in range; points are sorted by `(x, y)`;
-  every name has `zh_len < 128`, `py_len < 128` and ASCII pinyin.
+  every name has `zh_len < 64`, `py_len < 64`, ASCII pinyin, and both source length prefixes are one byte (so the
+  pinyin bytes sit at `poi_off + 2 + zh_len`).
 - The bbox extents are at most 65,535 grid units.
 - Budget: header + directory + all segments + alignment ≤ 925,696 bytes.
 - Format version and image size are those the target firmware reads (the writer refuses otherwise).

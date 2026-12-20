@@ -17,7 +17,7 @@ export const LAYER_SUFFIX: Record<MapLayer, string> = {
 export const LAYER_LABEL: Record<MapLayer, string> = {
   roads: "Roads",
   hyda: "Water (hyda)",
-  resa: "Water (resa)",
+  resa: "Residential (resa)",
   rail: "Rail",
   poi: "POI",
 };

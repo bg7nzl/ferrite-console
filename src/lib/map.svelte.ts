@@ -185,6 +185,16 @@ class Maps {
     return info;
   }
 
+  /** What MAP_INFO reports, in words for an error line. */
+  private heldText(info: MapInfo): string {
+    const err = info.error !== P.map.ERR_NONE ? ` (${infoErrorText(info.error)})` : "";
+    if (info.state === P.map.STATE_VALID) {
+      return `a valid image (generation ${info.generation}, ${info.tiles} tile${info.tiles === 1 ? "" : "s"}, ${info.total_len.toLocaleString()} bytes)${err}`;
+    }
+    if (info.state === P.map.STATE_WRITING) return `a write in progress${err}`;
+    return `no valid map image${err}`;
+  }
+
   /** MAP_INFO: what the radio holds now, or that its firmware is too old to answer. */
   async refresh(): Promise<void> {
     const link = radio.connectedLink;
@@ -273,6 +283,7 @@ class Maps {
 
   /** Writes the packed image: BEGIN, every PROGRAM piece, FINISH, poll MAP_INFO, then compare the read-back CRC. */
   async write(): Promise<void> {
+    if (this.writing) return;
     const link = radio.connectedLink;
     this.error = this.notice = "";
     this.failed = this.verified = false;
@@ -288,75 +299,96 @@ class Maps {
     const manifest = this.manifest;
     if (!img || !manifest) return void (this.error = "Pack the tile files first.");
 
-    let info: MapInfo;
-    try {
-      info = await this.readInfo(link);
-      this.held = info;
-      this.tooOld = false;
-    } catch (e) {
-      if (e instanceof RadioError && e.status === 2) {
-        this.tooOld = true;
-        this.error = "This radio's firmware doesn't know the map link yet: update it first.";
-      } else {
-        this.error = `The radio's map state didn't read: ${errText(e)}`;
-      }
-      return;
-    }
-    if (info.version !== P.map.version) {
-      this.error = `This radio reads map format version ${info.version}; Console packs version ${P.map.version}. Update the radio or Console so they match.`;
-      return;
-    }
-
     const totalChunks = img.chunks();
     this.done = 0;
     this.total = totalChunks;
+    // Before the first await: a double click must not send a second BEGIN.
     this.writing = true;
     this.aborting = false;
     radio.busy = this.busy = "Writing map";
-    let wasAborted = false;
+    let finishAccepted = false;
     try {
-      await this.mapRequest(link, img.begin());
-      for (let i = 0; i < totalChunks; i++) {
-        await this.mapRequest(link, img.program(i));
-        this.done = i + 1;
-      }
-      await this.mapRequest(link, img.finish());
-      this.busy = radio.busy = "Checking map";
-      const checked = await this.waitWritten(link, manifest);
-      if (this.aborting) throw new MapAborted();
-      // The radio checked what it programmed before the header; this reads the whole region back by CRC.
-      const want = img.crc();
-      const got = await link.dataCrc(P.map.start, img.total_len());
-      if (this.aborting) throw new MapAborted();
-      if (got !== want) {
-        throw new Error(
-          `the image read back differently (CRC 0x${got.toString(16).padStart(8, "0")}, expected 0x${want.toString(16).padStart(8, "0")})`,
-        );
-      }
-      this.held = checked;
-      this.verified = true;
-      this.done = totalChunks;
-      this.notice = `Wrote ${manifest.tiles.length} tile${manifest.tiles.length === 1 ? "" : "s"} (${manifest.total_len.toLocaleString()} bytes, generation ${manifest.generation}). The radio's check and the read-back CRC agree.`;
-      debugLog(`map: wrote ${manifest.tiles.length} tiles, ${manifest.total_len} bytes, crc ${want.toString(16)}`);
-    } catch (e) {
-      wasAborted = e instanceof MapAborted;
-      let failure = e;
+      let info: MapInfo;
       try {
-        await this.sendAbort(link);
-      } catch (abortErr) {
-        failure = new Error(`${errText(e)} (and aborting it failed: ${errText(abortErr)})`);
+        info = await this.readInfo(link);
+        this.held = info;
+        this.tooOld = false;
+      } catch (e) {
+        if (e instanceof RadioError && e.status === 2) {
+          this.tooOld = true;
+          this.error = "This radio's firmware doesn't know the map link yet: update it first.";
+        } else {
+          this.error = `The radio's map state didn't read: ${errText(e)}`;
+        }
+        return;
+      }
+      if (info.version !== P.map.version) {
+        this.error = `This radio reads map format version ${info.version}; Console packs version ${P.map.version}. Update the radio or Console so they match.`;
+        return;
+      }
+      if (info.state === P.map.STATE_VALID && info.generation === manifest.generation) {
+        this.error = `The radio already holds generation ${manifest.generation} of this map: pack again so the new image has a new generation before writing.`;
+        return;
       }
       try {
-        this.held = await this.readInfo(link);
-      } catch {
-        // keep the held state we had
-      }
-      if (wasAborted) {
-        this.notice = "The map write was aborted.";
-      } else {
-        this.failed = true;
-        this.error = `The map didn't write: ${errText(failure)}. Write it again.`;
-        debugLog(`map: write failed: ${errText(failure)}`);
+        await this.mapRequest(link, img.begin());
+        for (let i = 0; i < totalChunks; i++) {
+          await this.mapRequest(link, img.program(i));
+          this.done = i + 1;
+        }
+        await this.mapRequest(link, img.finish());
+        finishAccepted = true;
+        this.busy = radio.busy = "Checking map";
+        const checked = await this.waitWritten(link, manifest);
+        if (this.aborting) throw new MapAborted();
+        // The radio checked what it programmed before the header; this reads the whole region back by CRC.
+        const want = img.crc();
+        const got = await link.dataCrc(P.map.start, img.total_len());
+        if (this.aborting) throw new MapAborted();
+        if (got !== want) {
+          throw new Error(
+            `the image read back differently (CRC 0x${got.toString(16).padStart(8, "0")}, expected 0x${want.toString(16).padStart(8, "0")})`,
+          );
+        }
+        this.held = checked;
+        this.verified = true;
+        this.done = totalChunks;
+        this.notice = `Wrote ${manifest.tiles.length} tile${manifest.tiles.length === 1 ? "" : "s"} (${manifest.total_len.toLocaleString()} bytes, generation ${manifest.generation}). The radio's check and the read-back CRC agree.`;
+        debugLog(`map: wrote ${manifest.tiles.length} tiles, ${manifest.total_len} bytes, crc ${want.toString(16)}`);
+      } catch (e) {
+        const wasAborted = e instanceof MapAborted;
+        let failure = e;
+        // Once the radio accepted FINISH it may already hold the new image: ABORT would only destroy it.
+        if (!finishAccepted) {
+          try {
+            await this.sendAbort(link);
+          } catch (abortErr) {
+            failure = new Error(`${errText(e)} (and aborting it failed: ${errText(abortErr)})`);
+          }
+        }
+        let after: MapInfo | null = null;
+        try {
+          after = await this.readInfo(link);
+          this.held = after;
+        } catch {
+          // keep the held state we had
+        }
+        if (finishAccepted) {
+          const report = after ? this.heldText(after) : "the radio's MAP_INFO didn't answer";
+          if (wasAborted) {
+            this.notice = `Stopped after the radio accepted FINISH. The radio reports ${report}.`;
+          } else {
+            this.failed = true;
+            this.error = `The map didn't verify: ${errText(failure)}. The radio reports ${report}.`;
+            debugLog(`map: write failed after FINISH: ${errText(failure)}`);
+          }
+        } else if (wasAborted) {
+          this.notice = "The map write was aborted.";
+        } else {
+          this.failed = true;
+          this.error = `The map didn't write: ${errText(failure)}. Write it again.`;
+          debugLog(`map: write failed: ${errText(failure)}`);
+        }
       }
     } finally {
       this.writing = false;

@@ -68,7 +68,10 @@
   <div class="pg-bar" role="toolbar" aria-label="Tile map">
     <div class="grp">
       <button class="btn" disabled={!connected || busy} onclick={() => maps.refresh()} title="Read what the radio holds">Refresh</button>
-      <button class="btn" disabled={!connected || !maps.writing} onclick={() => maps.abort()} title="Stop the running map write">Abort</button>
+      <button
+        class="btn"
+        disabled={!connected || (!maps.writing && maps.held?.state !== P.map.STATE_WRITING)}
+        onclick={() => maps.abort()} title="Stop the running map write">Abort</button>
       <label class="btn"
         >Check a .tmap…<input type="file" accept=".tmap" hidden disabled={busy} aria-label="TMAP image file" onchange={checks} /></label
       >

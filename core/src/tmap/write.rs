@@ -15,7 +15,8 @@ pub struct WritePlan {
 }
 
 impl WritePlan {
-    /// Checks the image's own header and that `total_len` matches its bytes.
+    /// Checks the image's own header, that `total_len` matches its bytes and that `generation` agrees with
+    /// the header's (so `BEGIN` and `FINISH` carry the same generation).
     pub fn new(image: &[u8], generation: u32) -> Result<WritePlan, String> {
         let header = Header::decode(image).map_err(|e| format!("map image: {e}"))?;
         if header.total_len as usize != image.len() {
@@ -25,7 +26,13 @@ impl WritePlan {
                 image.len()
             ));
         }
-        Ok(WritePlan { image: image.to_vec(), generation, crc: crc32(image) })
+        if header.generation != generation {
+            return Err(format!(
+                "map image: header generation {} disagrees with the writer's generation {generation}",
+                header.generation
+            ));
+        }
+        Ok(WritePlan { image: image.to_vec(), generation: header.generation, crc: crc32(image) })
     }
 
     /// CRC-32/ISO-HDLC over the whole image (the header included).
@@ -104,26 +111,39 @@ mod tests {
     #[test]
     fn payloads_parse_and_carry_the_image_fields() {
         let img = image(7);
-        let plan = WritePlan::new(&img, 8).unwrap();
+        let plan = WritePlan::new(&img, 7).unwrap();
         let crc = plan.image_crc();
         assert_eq!(crc, crc32(&img));
         assert_eq!(plan.total_len(), img.len() as u32);
-        assert_eq!(plan.generation(), 8);
+        assert_eq!(plan.generation(), 7);
 
+        let begin = MapWrite::parse(&plan.begin()).unwrap();
         assert_eq!(
-            MapWrite::parse(&plan.begin()).unwrap(),
-            MapWrite::Begin { version: VERSION as u8, total_len: img.len() as u32, generation: 8, crc }
+            begin,
+            MapWrite::Begin { version: VERSION as u8, total_len: img.len() as u32, generation: 7, crc }
         );
+        let MapWrite::Begin { generation: begin_generation, .. } = begin else { unreachable!() };
 
         let mut finish_header = [0u8; 64];
         finish_header.copy_from_slice(&img[..64]);
         assert_eq!(MapWrite::parse(&plan.finish()).unwrap(), MapWrite::Finish { header: finish_header });
+        let finish_generation = u32::from_le_bytes(finish_header[12..16].try_into().unwrap());
+        assert_eq!(begin_generation, finish_generation, "BEGIN and FINISH carry the same generation");
+        assert_eq!(finish_generation, 7);
+    }
+
+    #[test]
+    fn a_generation_disagreeing_with_the_header_is_refused() {
+        let img = image(7);
+        let err = WritePlan::new(&img, 8).unwrap_err();
+        assert!(err.contains("generation"), "{err}");
+        assert!(err.contains("7") && err.contains("8"), "{err}");
     }
 
     #[test]
     fn pieces_cover_the_image_after_the_header_once_in_order() {
         let img = image(1);
-        let plan = WritePlan::new(&img, 2).unwrap();
+        let plan = WritePlan::new(&img, 1).unwrap();
         let tail = img.len() - 64;
         assert_eq!(plan.chunks(), tail.div_ceil(PROGRAM_MAX));
         let mut at = 64usize;
