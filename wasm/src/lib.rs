@@ -1,8 +1,9 @@
 //! The core for the browser. Structures cross as JSON strings (the UI parses them); bytes as `Uint8Array`.
 
 use ferrite_console_core::{
-    airlines, answers, aprs, aprs_settings, arrange, channels, chirp, demo, ffw, firmware, ftxdecode, install, keys, library, lists,
-    liveview, log, migrate, plan, records, sats, session, settings, shape, signature, timing, ui, uid, wmm, zonecap,
+    airlines, answers, aprs, aprs_settings, arrange, channels, chirp, demo, ffw, firmware, ftxdecode, install, keys,
+    library, lists, liveview, log, migrate, plan, records, sats, session, settings, shape, signature, timing, tmap, ui,
+    uid, wmm, zonecap,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -147,9 +148,18 @@ pub fn protocol() -> String {
                  "REBOOT": msg::REBOOT, "KEY": msg::KEY, "CMD": msg::CMD, "MORE": msg::MORE, "UI": msg::UI, "READ_MANY": msg::READ_MANY, "WRITE_MANY": msg::WRITE_MANY, "USED": msg::USED,
                  "LOG_READ": msg::LOG_READ, "SUBSCRIBE": msg::SUBSCRIBE, "EVENT": msg::EVENT, "HEARD": msg::HEARD, "MSGS": msg::MSGS, "MSG_SEND": msg::MSG_SEND, "MSG_STOP": msg::MSG_STOP,
                  "MSG_DELETE": msg::MSG_DELETE, "MSG_READ": aprs::MSG_READ, "AUDIO": msg::AUDIO, "AUDIO_DATA": msg::AUDIO_DATA,
-                 "DATA_READ": msg::DATA_READ, "DATA_WRITE": msg::DATA_WRITE, "CLOCK": msg::CLOCK, "STATE": msg::STATE, "TUNE": msg::TUNE, "BEACON": msg::BEACON, "SSB_WRITE": msg::SSB_WRITE },
+                 "DATA_READ": msg::DATA_READ, "DATA_WRITE": msg::DATA_WRITE, "CLOCK": msg::CLOCK, "STATE": msg::STATE, "TUNE": msg::TUNE, "BEACON": msg::BEACON, "SSB_WRITE": msg::SSB_WRITE,
+                 "MAP_INFO": msg::MAP_INFO, "MAP_WRITE": msg::MAP_WRITE },
         "data": { "READ": ferrite_console_core::link::data::READ, "CRC": ferrite_console_core::link::data::CRC,
                   "READ_MAX": ferrite_console_core::link::data::READ_MAX, "SECTOR": ferrite_console_core::link::data::SECTOR },
+        "map": { "start": ferrite_console_core::layout::MAP.start, "len": ferrite_console_core::layout::MAP.len(),
+                 "version": tmap::format::VERSION, "PROGRAM_MAX": ferrite_console_core::link::map::PROGRAM_MAX,
+                 "BEGIN": ferrite_console_core::link::map::BEGIN, "PROGRAM": ferrite_console_core::link::map::PROGRAM,
+                 "FINISH": ferrite_console_core::link::map::FINISH, "ABORT": ferrite_console_core::link::map::ABORT,
+                 "STATE_INVALID": ferrite_console_core::link::map::STATE_INVALID, "STATE_VALID": ferrite_console_core::link::map::STATE_VALID,
+                 "STATE_WRITING": ferrite_console_core::link::map::STATE_WRITING, "ERR_NONE": ferrite_console_core::link::map::ERR_NONE,
+                 "ERR_FLASH": ferrite_console_core::link::map::ERR_FLASH, "ERR_CRC": ferrite_console_core::link::map::ERR_CRC,
+                 "ERR_ABORTED": ferrite_console_core::link::map::ERR_ABORTED },
         "what": { "SETTINGS": what::SETTINGS, "CHANNEL": what::CHANNEL, "ZONE": what::ZONE, "PRESET": what::PRESET, "APRS": what::APRS, "POSITION": what::POSITION,
                   "QUICK": what::QUICK, "WAYPOINT": what::WAYPOINT, "DTMF": what::DTMF, "PRESET_SKIPS": what::PRESET_SKIPS,
                   "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN, "PAGER_NAME": what::PAGER_NAME,
@@ -160,7 +170,7 @@ pub fn protocol() -> String {
                     "contacts": lists::CONTACT_MAX, "waypoints": lists::WAYPOINT_MAX, "sats": sats::MAX },
         "protocol": ferrite_console_core::link::PROTOCOL,
         "caps": { "LZ": ferrite_console_core::link::caps::LZ, "AUDIO": ferrite_console_core::link::caps::AUDIO, "LINE_CMDS": ferrite_console_core::link::caps::LINE_CMDS,
-                  "CHAN_UTF8": ferrite_console_core::names::CAP_CHAN_UTF8 },
+                  "CHAN_UTF8": ferrite_console_core::names::CAP_CHAN_UTF8, "MAP": ferrite_console_core::link::caps::MAP },
         "name": { "rawMax": ferrite_console_core::names::NAME_RAW_MAX, "glyphsMax": ferrite_console_core::names::NAME_GLYPHS_MAX,
                   "chunk": ferrite_console_core::names::NAME_CHUNK,
                   "pool": { "start": ferrite_console_core::layout::NAME_POOL.start, "len": ferrite_console_core::layout::NAME_POOL.len() },
@@ -1760,4 +1770,128 @@ pub fn wmm_declination(lat: f64, lon: f64, unix: f64) -> i32 {
 #[wasm_bindgen]
 pub fn library_slot_tune(slot: u8, hz: f64, mode: &str, tx_tone: &str, rx_tone: &str, shift_hz: f64) -> Result<Vec<u8>, String> {
     library::slot_tune(slot, hz as u64, mode, tx_tone, rx_tone, shift_hz as i64)
+}
+
+// APRS map v2 (`ferrite_console_core::tmap`, `docs/TMAP_FORMAT.md`): build an image from source tile layers, pack it,
+// and send it over `MAP_WRITE` (`APRS_MAP_V2_DESIGN.md` §10).
+
+/// A tile map image being built: the tile layers added, the packed image and its manifest.
+#[wasm_bindgen]
+pub struct MapImage {
+    tiles: Vec<tmap::TileInput>,
+    plan: Option<tmap::WritePlan>,
+    manifest: String,
+}
+
+#[wasm_bindgen]
+impl MapImage {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> MapImage {
+        MapImage { tiles: Vec::new(), plan: None, manifest: "null".into() }
+    }
+
+    /// Adds one tile's five source layers, byte for byte.
+    pub fn add_tile(&mut self, id: String, roads: &[u8], hyda: &[u8], resa: &[u8], rail: &[u8], poi: &[u8]) {
+        self.tiles.push(tmap::TileInput {
+            id,
+            roads: roads.to_vec(),
+            hyda: hyda.to_vec(),
+            resa: resa.to_vec(),
+            rail: rail.to_vec(),
+            poi: poi.to_vec(),
+        });
+        self.plan = None;
+        self.manifest = "null".into();
+    }
+
+    /// Packs the tiles into a TMAP v1 image with the name fonts the page loaded (`set_name_font`,
+    /// `finish_name_fonts`), or throws why the packer refused.
+    pub fn pack(&mut self, generation: u32) -> Result<(), JsError> {
+        let fonts = NAME_FONTS
+            .with(|f| f.borrow().clone())
+            .ok_or_else(|| JsError::new("map: the name fonts are not loaded"))?;
+        let packed = tmap::pack(&self.tiles, &tmap::PackOptions { fonts: Some(fonts), generation })
+            .map_err(|e| JsError::new(&e))?;
+        let plan = tmap::WritePlan::new(&packed.image, generation).map_err(|e| JsError::new(&e))?;
+        self.manifest = json(&packed.manifest);
+        self.plan = Some(plan);
+        Ok(())
+    }
+
+    fn write_plan(&self) -> Result<&tmap::WritePlan, JsError> {
+        self.plan.as_ref().ok_or_else(|| JsError::new("map: pack the image first"))
+    }
+
+    pub fn total_len(&self) -> Result<u32, JsError> {
+        Ok(self.write_plan()?.total_len())
+    }
+
+    pub fn generation(&self) -> Result<u32, JsError> {
+        Ok(self.write_plan()?.generation())
+    }
+
+    /// CRC-32/ISO-HDLC of the whole image, the value `BEGIN` declares and `FINISH` is checked against.
+    pub fn crc(&self) -> Result<u32, JsError> {
+        Ok(self.write_plan()?.image_crc())
+    }
+
+    /// Number of `PROGRAM` pieces covering `[64, total_len)`.
+    pub fn chunks(&self) -> Result<usize, JsError> {
+        Ok(self.write_plan()?.chunks())
+    }
+
+    /// `MAP_WRITE` `BEGIN`.
+    pub fn begin(&self) -> Result<Vec<u8>, JsError> {
+        Ok(self.write_plan()?.begin())
+    }
+
+    /// `MAP_WRITE` `PROGRAM` piece `i`.
+    pub fn program(&self, i: usize) -> Result<Vec<u8>, JsError> {
+        let plan = self.write_plan()?;
+        if i >= plan.chunks() {
+            return Err(JsError::new("map: piece out of range"));
+        }
+        Ok(plan.program(i))
+    }
+
+    /// `MAP_WRITE` `FINISH`, carrying the 64-byte header.
+    pub fn finish(&self) -> Result<Vec<u8>, JsError> {
+        Ok(self.write_plan()?.finish())
+    }
+
+    /// The packer's manifest as JSON (`tmap::Manifest`), or "null" before packing.
+    pub fn manifest(&self) -> String {
+        self.manifest.clone()
+    }
+
+    /// Length of the packed image in bytes.
+    pub fn len(&self) -> Result<usize, JsError> {
+        Ok(self.write_plan()?.image().len())
+    }
+
+    pub fn is_empty(&self) -> Result<bool, JsError> {
+        Ok(self.write_plan()?.image().is_empty())
+    }
+
+    /// A slice of the packed image for the read-back comparison.
+    pub fn bytes(&self, off: usize, len: usize) -> Result<Vec<u8>, JsError> {
+        let image = self.write_plan()?.image();
+        let end = off.checked_add(len).ok_or_else(|| JsError::new("map: slice out of range"))?;
+        if end > image.len() {
+            return Err(JsError::new("map: slice out of range"));
+        }
+        Ok(image[off..end].to_vec())
+    }
+}
+
+impl Default for MapImage {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Validates a dropped `.tmap` image the way the radio reads it and returns its manifest JSON, or throws why not.
+#[wasm_bindgen]
+pub fn map_check(bytes: &[u8]) -> Result<String, JsError> {
+    tmap::check(bytes).map(|m| json(&m)).map_err(|e| JsError::new(&e))
 }

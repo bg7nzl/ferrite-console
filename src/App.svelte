@@ -37,6 +37,7 @@
   import DtmfMemories from "./lib/pages/DtmfMemories.svelte";
   import Satellites from "./lib/pages/Satellites.svelte";
   import Pictures from "./lib/pages/Pictures.svelte";
+  import TileMap from "./lib/pages/Map.svelte";
   import Pager from "./lib/pages/Pager.svelte";
   import PagerNames from "./lib/pages/PagerNames.svelte";
   import FtxLog from "./lib/pages/FtxLog.svelte";
@@ -77,6 +78,7 @@
         { id: "aprs-quick", name: "Quick messages" },
         { id: "aprs-heard", name: "Heard stations" },
         { id: "aprs-map", name: "Map" },
+        { id: "aprs-tilemap", name: "Tile map" },
         { id: "aprs-waypoints", name: "Waypoints" },
         { id: "aprs-contacts", name: "Contacts" },
         { id: "aprs-settings", name: "Settings" },
@@ -279,6 +281,8 @@
         <AprsHeard />
       {:else if page === "aprs-map"}
         <AprsMap />
+      {:else if page === "aprs-tilemap"}
+        <TileMap />
       {:else if page === "aprs-settings"}
         <AprsSettings />
       {:else if page === "aprs-contacts"}

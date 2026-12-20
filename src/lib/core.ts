@@ -85,14 +85,32 @@ export type Timing = {
   hold_for_long_ms: number;
 };
 export type Protocol = {
-  msg: Record<"HELLO" | "INFO" | "AUTH" | "READ" | "WRITE" | "DELETE" | "BEGIN" | "END" | "SLOT" | "BAUD" | "REBOOT" | "KEY" | "CMD" | "MORE" | "UI" | "READ_MANY" | "WRITE_MANY" | "USED" | "LOG_READ" | "SUBSCRIBE" | "EVENT" | "HEARD" | "MSGS" | "MSG_SEND" | "MSG_STOP" | "MSG_DELETE" | "MSG_READ" | "AUDIO" | "AUDIO_DATA" | "DATA_READ" | "DATA_WRITE" | "CLOCK" | "STATE" | "TUNE" | "BEACON" | "SSB_WRITE", number>;
+  msg: Record<"HELLO" | "INFO" | "AUTH" | "READ" | "WRITE" | "DELETE" | "BEGIN" | "END" | "SLOT" | "BAUD" | "REBOOT" | "KEY" | "CMD" | "MORE" | "UI" | "READ_MANY" | "WRITE_MANY" | "USED" | "LOG_READ" | "SUBSCRIBE" | "EVENT" | "HEARD" | "MSGS" | "MSG_SEND" | "MSG_STOP" | "MSG_DELETE" | "MSG_READ" | "AUDIO" | "AUDIO_DATA" | "DATA_READ" | "DATA_WRITE" | "CLOCK" | "STATE" | "TUNE" | "BEACON" | "SSB_WRITE" | "MAP_INFO" | "MAP_WRITE", number>;
   /** LINK-59: `DATA_READ`'s ops and its most bytes, and the erase unit. */
   data: { READ: number; CRC: number; READ_MAX: number; SECTOR: number };
+  /** APRS map v2 §10: the tile map region, `MAP_WRITE`'s ops and `MAP_INFO`'s states and errors. */
+  map: {
+    start: number;
+    len: number;
+    version: number;
+    PROGRAM_MAX: number;
+    BEGIN: number;
+    PROGRAM: number;
+    FINISH: number;
+    ABORT: number;
+    STATE_INVALID: number;
+    STATE_VALID: number;
+    STATE_WRITING: number;
+    ERR_NONE: number;
+    ERR_FLASH: number;
+    ERR_CRC: number;
+    ERR_ABORTED: number;
+  };
   what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "PAGER_NAME" | "FTX_QSO" | "FT8_CFG" | "FTX_LOG" | "NAME_POOL" | "FONT_PACK" | "NAME_MARK", number>;
   /** The link protocol this Console speaks (decision 385: 1 until Ferrite 0.9; a radio on another is only updated). */
   protocol: number;
   /** LINK-35.2: HELLO's capability bits (only what differs by build or session). */
-  caps: Record<"LZ" | "AUDIO" | "LINE_CMDS" | "CHAN_UTF8", number>;
+  caps: Record<"LZ" | "AUDIO" | "LINE_CMDS" | "CHAN_UTF8" | "MAP", number>;
   /** CHANUTF: the channel-name limits the core and the radio share. */
   name: {
     rawMax: number;
@@ -889,6 +907,46 @@ export type MigratePlan = wasm.MigratePlan;
 /** A checked update file, `.ffw` (core/src/ffw.rs; ferrite decision 335): its image and its SPI parts' writes. */
 export const FfwFile = wasm.FfwFile;
 export type FfwFile = wasm.FfwFile;
+/** APRS map v2 (`core/src/tmap`): a tile map image built from source layer files, packed and sent over MAP_WRITE. */
+export const MapImage = wasm.MapImage;
+export type MapImage = wasm.MapImage;
+export type MapSeg = { off: number; len: number; crc: number };
+export type MapTileManifest = {
+  id: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  layer_len: { roads: number; hyda: number; resa: number; rail: number; poi: number };
+  n_anchors: number;
+  n_names: number;
+  skipped_rn: string[];
+  fffd_names: string[];
+  segments: Record<string, MapSeg>;
+};
+export type MapClassMode = { class: string; mode: number; utf8: boolean; reason: string | null };
+export type MapManifest = {
+  generation: number;
+  total_len: number;
+  image_crc32: number;
+  class_mode: number[];
+  class_modes: MapClassMode[];
+  glyphs: { count: number; ascent: number; descent: number; seg: MapSeg };
+  tiles: MapTileManifest[];
+  size_table: {
+    header_dir: number;
+    roads: number;
+    hyda: number;
+    resa: number;
+    rail: number;
+    poi: number;
+    layers: number;
+    anchors: number;
+    text: number;
+    glyphs: number;
+    padding: number;
+    total: number;
+  };
+};
+/** Validates a `.tmap` file and returns its manifest JSON, or throws why not. */
+export const mapCheck = (bytes: Uint8Array): MapManifest => JSON.parse(wasm.map_check(bytes));
 /** ACARS-6.1: an airline table's header (16 bytes: the radio's, or `FfwFile.airlines(csv).head(16)`), or null. */
 export type AirlineTable = { rows: number; crc: number; rows_at: number; rows_len: number };
 export const airlinesHeader = (h: Uint8Array): AirlineTable | null => JSON.parse(wasm.airlines_header(h));

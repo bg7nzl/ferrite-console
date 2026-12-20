@@ -8,6 +8,7 @@
 //! - [`pack`]: turns source layer bytes into an image and its manifest.
 //! - [`check`]: validates an image standalone and reads its manifest back.
 //! - [`manifest`]: JSON-friendly serde structures.
+//! - [`write`]: the `MAP_WRITE` payloads for an image (`APRS_MAP_V2_DESIGN.md` §10).
 
 pub mod anchors;
 pub mod check;
@@ -17,6 +18,7 @@ pub mod layers;
 pub mod manifest;
 pub mod pack;
 pub mod pinyin;
+pub mod write;
 
 pub use anchors::{AnchorRecord, Anchors};
 pub use check::check;
@@ -24,3 +26,4 @@ pub use format::{Header, Seg, Tile};
 pub use manifest::Manifest;
 pub use pack::{pack, PackOptions, Packed, TileInput};
 pub use pinyin::initials;
+pub use write::WritePlan;

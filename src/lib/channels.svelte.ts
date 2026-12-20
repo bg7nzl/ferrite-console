@@ -64,7 +64,7 @@ export type Progress = { label: string; done: number; total: number };
 
 /** CHANUTF: the naming fonts, fetched once from `/fonts/` (scripts/fonts.mjs copies them) and loaded into the core. */
 let nameFonts: Promise<void> | null = null;
-function ensureNameFonts(): Promise<void> {
+export function ensureNameFonts(): Promise<void> {
   nameFonts ??= (async () => {
     for (let i = 0; i < NAME_FONT_FILES.length; i++) {
       const r = await fetch(`/fonts/${NAME_FONT_FILES[i]}`);
