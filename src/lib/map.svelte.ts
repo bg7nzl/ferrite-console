@@ -84,7 +84,7 @@ class Maps {
     const held = this.held;
     if (!hasImage || !hasManifest) return "Pack the tile files first.";
     if (held && held.version !== P.map.version) {
-      return `This radio reads map format version ${held.version}; Console packs version ${P.map.version}.`;
+      return `This radio's firmware reads map format version ${held.version}; Console packs version ${P.map.version}. Update the radio's firmware first.`;
     }
     return "";
   }
