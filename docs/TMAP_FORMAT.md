@@ -39,7 +39,7 @@ map-write link family (plan §6), never as an `.ffw` part and never through `DAT
 | off | size | field | meaning |
 |---|---|---|---|
 | 0 | 4 | magic | `54 4D 41 50` (`"TMAP"`) |
-| 4 | 2 | version | `1` |
+| 4 | 2 | version | `1` or `2`; the packer writes `2` |
 | 6 | 2 | header_len | `64` |
 | 8 | 4 | total_len | bytes of the image, a multiple of 4, `4096 + ntiles×128 ≤ total_len ≤ 925,696` |
 | 12 | 4 | generation | the writer's counter; a new image uses a different value (Console: previous + 1, 1 for the first) |
@@ -119,6 +119,47 @@ for every tile and refuses to pack without (§5):
   point; outer rings clockwise, holes counter-clockwise; a feature may have several outer rings;
 - rail: chains of at least 2 points;
 - poi: points sorted by `(x, y)`; the name table is what the text table indexes.
+
+**Version 2** (what the packer writes). `rail`, `poi`, the anchor table, the text table and the glyph segment are
+exactly as in version 1. `roads`, `hyda` and `resa` are stored in **blocks**: the same records, in the same record
+encoding, grouped by where they are, so that a reader can skip what it cannot see.
+
+```text
+u16 nbx          blocks across (x), at least 1
+u16 nby          blocks down (y), at least 1
+u32 reserved     0
+entry × (nbx × nby), 12 bytes each, in block order (by × nbx + bx):
+    u32 off      offset, from the start of the segment, of the block's first record
+    u16 count    records in the block (0 when it is empty)
+    u16 reach    how far the block's records reach beyond its rectangle, in grid units
+    u32 key      polygons: the largest net area in the block (doubled, grid units squared)
+                 roads: the highest class in the block (0, 1 or 2)
+the records, block after block, each as the source format encodes it (a chain: npoints, class runs, RN runs,
+deltas from (0, 0); a feature: nrings, then its rings, each ring's deltas from (0, 0))
+```
+
+- A block is `BLOCK = 375` grid units (0.125°) square: block `(bx, by)` covers
+  `[x0 + bx·375, x0 + (bx+1)·375) × [y0 + by·375, y0 + (by+1)·375)`, the last row and column clipped to the tile's
+  bbox; `nbx = ceil((x1 − x0) / 375)`, `nby = ceil((y1 − y0) / 375)`.
+- A record belongs to the block that holds the centre of its bbox (clamped into the grid).
+- `reach` is the largest distance, in grid units, by which any of the block's records' bboxes extends outside the
+  block's rectangle (0 when all are inside; at most 65,535).
+- Inside a block the order is the source order's key: polygons by net area descending, roads by (highest class in
+  the chain ascending, geometric length descending); ties keep the source order.
+- The segment's CRC covers the whole segment: header, entries and records.
+
+What a reader does with a block:
+
+- skip it when the viewport does not meet the block's rectangle grown by `reach`;
+- polygons: skip it when `key` is below the zoom's minimum net area; otherwise decode its records in order and
+  stop at the first whose net area is below that minimum;
+- roads: skip it when `key` is above the zoom's highest drawn class; otherwise decode its chains in order and
+  stop at the first whose highest class is above it;
+- an entry whose `off` is not inside the segment, or whose records would run past the next block's `off`, is
+  damage: the rest of the segment is skipped.
+
+The packer checks the version 1 guarantees on the source layers first, then groups the records; the anchors are
+computed from the source roads, as in version 1.
 
 ### 3.2 Anchor table (one per tile)
 
@@ -222,7 +263,7 @@ whose `VALID` bit is clear: the radio shows the empty state. There is no double 
 
 **Entering the map** the radio checks, in this order, reading nothing but the header and the directory:
 
-1. magic, `version == 1`, `header_len == 64`, `flags & 1`, `header_crc32`;
+1. magic, `version` 1 or 2, `header_len == 64`, `flags & 1`, `header_crc32`;
 2. `ntiles ≤ 64`, `total_len` within the limits above, `dir_off == 4096`, `dir_len == ntiles × 128`, `dir_crc32`;
 3. every segment of every tile, and the glyph segment: `off % 4 == 0`, `off + len ≤ total_len`, and no two
    non-empty segments (header, directory, layers, anchors, text, glyphs) overlap. A segment of length 0 (an empty
@@ -295,11 +336,15 @@ CRC-32 and the generation.
 | glyphs (≈ 550 × (12 + RLE)) | ≈ 32,000 |
 | **total** | ≈ 691,000 (74.6 % of 925,696) |
 
+Version 2 adds the block indexes: 96 blocks a tile × 3 layers × 12 B ≈ 3.5 KB a tile, ≈ 14 KB for four (the
+records themselves are the same bytes, regrouped). The packer prints the real figures.
+
 The packer prints the real figures; the table is the order of magnitude to check them against.
 
 ## 7. Versioning
 
-`version` is the image format. A firmware that reads version 1 refuses any other version (empty state), and a
-writer refuses to send an image whose version the radio does not read. New versions may only add segments that an
-old reader can skip by length; a change to the header, the directory, the anchor table, the text table or the
-glyph segment is a new version.
+`version` is the image format: 1 keeps the five layers verbatim, 2 stores roads, water and residential in blocks
+(§3.1). A reader reads both and refuses any other version (the empty state); a writer refuses to send an image
+whose version the radio does not read. A later version may only add segments that an old reader can skip by
+length; a change to the header, the directory, the anchor table, the text table, the glyph segment or a layer's
+layout is a new version.
