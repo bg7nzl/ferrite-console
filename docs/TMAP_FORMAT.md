@@ -147,6 +147,9 @@ deltas from (0, 0); a feature: nrings, then its rings, each ring's deltas from (
 - Inside a block the order is the source order's key: polygons by net area descending, roads by (highest class in
   the chain ascending, geometric length descending); ties keep the source order.
 - The segment's CRC covers the whole segment: header, entries and records.
+- Roads only: between the entries and the first block's records comes the layer's RN string table, as the source
+  format writes it without its version byte (`nstrings` svarint, then each string as `svarint len` + bytes); the
+  anchors' `rn_off` values point into it. A reader never parses it: every block is found through its `off`.
 
 What a reader does with a block:
 
@@ -325,21 +328,23 @@ count, text entries, skipped non-ASCII RN codes and names holding U+FFFD; the cl
 pinyin fallback; glyph count and segment size; every segment's offset, length and CRC; `total_len`, the image
 CRC-32 and the generation.
 
-## 6. Measured budget (four tiles, 2026-12-20)
+## 6. Measured budget (four tiles, 2026-12-21)
 
 | part | bytes |
 |---|---|
-| five layers, four tiles | 597,549 |
+| layer segments, four tiles (version 2) | 611,465 |
+| — block index (4 tiles × 3 layers × (8 + 96 × 12 B)) | 13,920 |
 | header + directory (4 × 128) | 4,608 |
-| anchors (3,236 × 12) | 38,832 |
-| text tables (713 entries) | ≈ 20,000 |
-| glyphs (≈ 550 × (12 + RLE)) | ≈ 32,000 |
-| **total** | ≈ 691,000 (74.6 % of 925,696) |
+| anchors (3,235 × 12) | 38,820 |
+| text tables (713 entries) | 16,537 |
+| glyphs (551 glyphs) | 31,260 |
+| padding | 46 |
+| **total, version 2** | **702,736 (75.9 % of 925,696)** |
 
-Version 2 adds the block indexes: 96 blocks a tile × 3 layers × 12 B ≈ 3.5 KB a tile, ≈ 14 KB for four (the
-records themselves are the same bytes, regrouped). The packer prints the real figures.
-
-The packer prints the real figures; the table is the order of magnitude to check them against.
+Each sample tile has a 12 × 8 block grid in all three layers (96 blocks, 288 entries): 3,456 bytes of entries and
+24 bytes of block headers, 3,480 bytes a tile, 13,920 bytes for four. The records themselves are the same bytes,
+regrouped; their four roads version bytes are dropped. Version 1 of the same four tiles is 688,816 bytes
+(74.4 %) with no block index. The packer prints the real figures.
 
 ## 7. Versioning
 

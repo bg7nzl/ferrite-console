@@ -1,9 +1,10 @@
-//! A standalone TMAP v1 image validator: header and directory CRCs, every segment's CRC, layout overlaps,
+//! A standalone TMAP image validator (versions 1 and 2): header and directory CRCs, every segment's CRC, layout overlaps,
 //! anchor uniqueness and ASCII RNs, text entries against the POI name table, and the glyph directory. It returns
 //! the manifest it can read from the image.
 
 use crate::firmware::crc32;
 use crate::tmap::anchors::{prefix_prio, AnchorRecord};
+use crate::tmap::blocks;
 use crate::tmap::format::{
     align4, le16, le32, Header, Seg, ANCHORS, ANCHOR_LEN, DIR_OFF, GLYPH_MAGIC, HEADER_LEN, HYDA, POI, RAIL, RESA,
     ROADS, SEGMENTS, TEXT, TILE_LEN,
@@ -267,7 +268,7 @@ fn validate_text(
     Ok(TextCheck { fffd_names })
 }
 
-/// Validates a TMAP v1 image and returns the manifest it reads.
+/// Validates a TMAP image (version 1 or 2) and returns the manifest it reads.
 pub fn check(image: &[u8]) -> Result<Manifest, String> {
     if image.len() < HEADER_LEN as usize {
         return Err("check: image is shorter than the 64-byte header".into());
@@ -346,6 +347,7 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
         rail: 0,
         poi: 0,
         layers: 0,
+        block_index: 0,
         anchors: 0,
         text: 0,
         glyphs: header.glyph.len,
@@ -364,9 +366,38 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
             }
             bytes.push(b);
         }
-        let roads = layers::decode_roads(bytes[ROADS]).map_err(|e| format!("check: tile {id}: {e}"))?;
-        layers::decode_hyda(bytes[HYDA]).map_err(|e| format!("check: tile {id}: {e}"))?;
-        layers::decode_resa(bytes[RESA]).map_err(|e| format!("check: tile {id}: {e}"))?;
+        let bbox = Bbox { x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1 };
+        let (roads, block_info, layer_len) = if header.version == 2 {
+            let (roads, road_counts, road_i) =
+                blocks::decode_roads_blocks(bytes[ROADS], &bbox, "roads").map_err(|e| format!("check: tile {id}: {e}"))?;
+            let (_, hyda_counts, hyda_i) =
+                blocks::decode_polygon_blocks(bytes[HYDA], &bbox, "hyda").map_err(|e| format!("check: tile {id}: {e}"))?;
+            let (_, resa_counts, resa_i) =
+                blocks::decode_polygon_blocks(bytes[RESA], &bbox, "resa").map_err(|e| format!("check: tile {id}: {e}"))?;
+            let info = blocks::tile_blocks(road_counts, hyda_counts, resa_counts, road_i, hyda_i, resa_i);
+            size.block_index += info.index_bytes;
+            let source_len = |seg_len: u32, index_bytes: u32| -> u32 { seg_len - index_bytes };
+            let lens = LayerLens {
+                roads: t.seg[ROADS].len - road_i + 1,
+                hyda: source_len(t.seg[HYDA].len, hyda_i),
+                resa: source_len(t.seg[RESA].len, resa_i),
+                rail: t.seg[RAIL].len,
+                poi: t.seg[POI].len,
+            };
+            (roads, Some(info), lens)
+        } else {
+            let roads = layers::decode_roads(bytes[ROADS]).map_err(|e| format!("check: tile {id}: {e}"))?;
+            layers::decode_hyda(bytes[HYDA]).map_err(|e| format!("check: tile {id}: {e}"))?;
+            layers::decode_resa(bytes[RESA]).map_err(|e| format!("check: tile {id}: {e}"))?;
+            let lens = LayerLens {
+                roads: t.seg[ROADS].len,
+                hyda: t.seg[HYDA].len,
+                resa: t.seg[RESA].len,
+                rail: t.seg[RAIL].len,
+                poi: t.seg[POI].len,
+            };
+            (roads, None, lens)
+        };
         layers::decode_rail(bytes[RAIL]).map_err(|e| format!("check: tile {id}: {e}"))?;
         let poi = layers::decode_poi(bytes[POI]).map_err(|e| format!("check: tile {id}: {e}"))?;
         if poi.names.len() != t.n_names as usize {
@@ -479,19 +510,14 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
         size.text += t.seg[TEXT].len;
         tile_manifests.push(TileManifest {
             id,
-            bbox: Bbox { x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1 },
-            layer_len: LayerLens {
-                roads: t.seg[ROADS].len,
-                hyda: t.seg[HYDA].len,
-                resa: t.seg[RESA].len,
-                rail: t.seg[RAIL].len,
-                poi: t.seg[POI].len,
-            },
+            bbox,
+            layer_len,
             n_anchors: t.n_anchors,
             n_names: t.n_names,
             skipped_rn: skipped,
             fffd_names: text_check.fffd_names,
             segments,
+            blocks: block_info,
         });
     }
     size.layers = size.roads + size.hyda + size.resa + size.rail + size.poi;
@@ -507,6 +533,7 @@ pub fn check(image: &[u8]) -> Result<Manifest, String> {
         })
         .collect();
     Ok(Manifest {
+        version: header.version,
         generation: header.generation,
         total_len: header.total_len,
         image_crc32: crc32(&image[..total]),
@@ -545,7 +572,7 @@ mod tests {
             rail: Vec::new(),
             poi: empty_poi(),
         };
-        pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap().image
+        pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap().image
     }
 
     fn reseal_header(img: &mut [u8]) {
@@ -606,7 +633,7 @@ mod tests {
         with_fonts: bool,
     ) -> Vec<u8> {
         let t = TileInput { id: "t1".into(), roads, hyda, resa, rail, poi };
-        let opts = PackOptions { fonts: if with_fonts { Some(fonts()) } else { None }, generation: 1 };
+        let opts = PackOptions { fonts: if with_fonts { Some(fonts()) } else { None }, generation: 1, format: 2 };
         pack(&[t], &opts).unwrap().image
     }
 
@@ -661,7 +688,7 @@ mod tests {
         bad[0] = b'X';
         assert!(check(&bad).unwrap_err().contains("magic"));
         let mut bad = good.clone();
-        bad[4] = 2;
+        bad[4] = 3;
         assert!(check(&bad).unwrap_err().contains("version"));
         let mut bad = good.clone();
         bad[18] = 0;
@@ -747,7 +774,7 @@ mod tests {
             b
         };
         let t = TileInput { id: "t1".into(), roads, hyda: Vec::new(), resa: Vec::new(), rail: Vec::new(), poi };
-        let img = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap().image;
+        let img = pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap().image;
         assert!(check(&img).is_ok());
         let anchors_off = {
             let t = crate::tmap::format::Tile::decode(&img[4096..4224]).unwrap();
@@ -806,7 +833,9 @@ mod tests {
             assert!(check(&img).is_ok(), "{name} base");
             let mut bad = img;
             let s = tile0(&bad).seg[k];
-            bad[s.off as usize] = 0; // feature ring count 0
+            let at = s.off as usize;
+            let rec = u32::from_le_bytes(bad[at + 8..at + 12].try_into().unwrap()) as usize;
+            bad[at + rec] = 0; // feature ring count 0
             reseal_tile_seg(&mut bad, k);
             let err = check(&bad).unwrap_err();
             assert!(err.contains(name), "{err}");
@@ -934,9 +963,15 @@ mod tests {
         assert!(err.contains("class"), "{err}");
 
         let mut bad = img;
-        let roads_seg = tile0(&bad).seg[ROADS];
-        let roads =
-            layers::decode_roads(&bad[roads_seg.off as usize..(roads_seg.off + roads_seg.len) as usize]).unwrap();
+        let t = tile0(&bad);
+        let roads_seg = t.seg[ROADS];
+        let bbox = Bbox { x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1 };
+        let (roads, _, _) = crate::tmap::blocks::decode_roads_blocks(
+            &bad[roads_seg.off as usize..(roads_seg.off + roads_seg.len) as usize],
+            &bbox,
+            "roads",
+        )
+        .unwrap();
         let g9 = roads.strings.iter().find(|s| s.bytes == b"G9").unwrap().off;
         let rec = ao + 12; // G2's record now points at the unused G9
         bad[rec + 4..rec + 8].copy_from_slice(&g9.to_le_bytes());
@@ -970,5 +1005,125 @@ mod tests {
         reseal_header(&mut bad);
         let err = check(&bad).unwrap_err();
         assert!(err.contains("UTF-8") || err.contains("glyphs"), "{err}");
+    }
+
+    #[test]
+    fn version_1_still_packs_and_checks_with_verbatim_layers() {
+        let roads = two_road_chains_and_unused();
+        let hyda = square_polygon();
+        let t = TileInput {
+            id: "t1".into(),
+            roads: roads.clone(),
+            hyda: hyda.clone(),
+            resa: Vec::new(),
+            rail: Vec::new(),
+            poi: empty_poi(),
+        };
+        let img = pack(&[t], &PackOptions { fonts: None, generation: 3, format: 1 }).unwrap().image;
+        assert_eq!(le16(&img, 4), 1);
+        let tile = tile0(&img);
+        let seg = |k: usize| {
+            let s = tile.seg[k];
+            &img[s.off as usize..(s.off + s.len) as usize]
+        };
+        assert_eq!(seg(ROADS), &roads[..]);
+        assert_eq!(seg(HYDA), &hyda[..]);
+        assert!(seg(RESA).is_empty());
+        let m = check(&img).unwrap();
+        assert_eq!(m.version, 1);
+        assert_eq!(m.tiles[0].blocks, None);
+        assert_eq!(m.size_table.block_index, 0);
+        let fh = ferrite_core::tmap::image::Header::parse(&img[..64]).expect("radio reads version 1");
+        assert_eq!(fh.ntiles, 1);
+    }
+
+    #[test]
+    fn wrong_block_offsets_counts_keys_and_reach_are_refused() {
+        let mut roads = vec![3u8];
+        put_svarint(&mut roads, 1);
+        put_svarint(&mut roads, 2);
+        roads.extend_from_slice(b"G1");
+        put_svarint(&mut roads, 2);
+        roads.push(0);
+        put_svarint(&mut roads, 1);
+        put_svarint(&mut roads, 0);
+        put_svarint(&mut roads, 100);
+        put_svarint(&mut roads, 500);
+        put_svarint(&mut roads, 0);
+        let img = pack_one(roads, Vec::new(), Vec::new(), Vec::new(), empty_poi(), false);
+        assert!(check(&img).is_ok());
+        let s = tile0(&img).seg[ROADS];
+        let e = s.off as usize + 8;
+        let off = u32::from_le_bytes(img[e..e + 4].try_into().unwrap());
+        let reach = u16::from_le_bytes(img[e + 6..e + 8].try_into().unwrap());
+        assert_eq!(reach, 125, "the 500-wide chain extends 125 past its 375-wide block");
+
+        let mut bad = img.clone();
+        bad[e..e + 4].copy_from_slice(&(off + 1).to_le_bytes());
+        reseal_tile_seg(&mut bad, ROADS);
+        assert!(check(&bad).is_err(), "wrong offset");
+
+        let mut bad = img.clone();
+        bad[e + 4..e + 6].copy_from_slice(&0u16.to_le_bytes());
+        reseal_tile_seg(&mut bad, ROADS);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("count"), "{err}");
+
+        let mut bad = img.clone();
+        bad[e + 8..e + 12].copy_from_slice(&1u32.to_le_bytes());
+        reseal_tile_seg(&mut bad, ROADS);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("key"), "{err}");
+
+        let mut bad = img.clone();
+        bad[e + 6..e + 8].copy_from_slice(&(reach - 1).to_le_bytes());
+        reseal_tile_seg(&mut bad, ROADS);
+        let err = check(&bad).unwrap_err();
+        assert!(err.contains("reach"), "{err}");
+
+        // A larger reach is safe (the reader only needs at least the real reach).
+        let mut ok = img;
+        ok[e + 6..e + 8].copy_from_slice(&(reach + 1).to_le_bytes());
+        reseal_tile_seg(&mut ok, ROADS);
+        assert!(check(&ok).is_ok());
+    }
+
+    #[test]
+    fn empty_version_2_layer_segment_has_one_empty_block() {
+        let t = TileInput {
+            id: "t1".into(),
+            roads: empty_roads(),
+            hyda: Vec::new(),
+            resa: Vec::new(),
+            rail: Vec::new(),
+            poi: empty_poi(),
+        };
+        let img = pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap().image;
+        let m = check(&img).unwrap();
+        assert_eq!(m.version, 2);
+        let tile = tile0(&img);
+        for (k, name) in [(ROADS, "roads"), (HYDA, "hyda"), (RESA, "resa")] {
+            let s = tile.seg[k];
+            let seg = &img[s.off as usize..(s.off + s.len) as usize];
+            assert_eq!(le16(seg, 0), 1, "{name} nbx");
+            assert_eq!(le16(seg, 2), 1, "{name} nby");
+            assert_eq!(le32(seg, 4), 0, "{name} reserved");
+            let e = crate::tmap::blocks::Entry::decode(&seg[8..20]);
+            assert_eq!(e.off as usize, seg.len(), "{name} off");
+            assert_eq!(e.count, 0, "{name} count");
+            assert_eq!(e.reach, 0, "{name} reach");
+            assert_eq!(e.key, 0, "{name} key");
+            if k == ROADS {
+                assert_eq!(seg.len(), 21, "roads also holds the empty RN string table");
+                assert_eq!(seg[20], 0, "zero RN strings");
+            } else {
+                assert_eq!(seg.len(), 20, "{name} is only header and entry");
+            }
+        }
+        let blocks = m.tiles[0].blocks.unwrap();
+        assert_eq!((blocks.roads.nbx, blocks.roads.nby), (1, 1));
+        assert_eq!((blocks.hyda.nbx, blocks.hyda.nby), (1, 1));
+        assert_eq!((blocks.resa.nbx, blocks.resa.nby), (1, 1));
+        assert_eq!(blocks.index_bytes, 3 * 20);
     }
 }

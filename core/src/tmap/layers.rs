@@ -4,6 +4,8 @@
 //! (svarints to the end, sort orders, run sums, ring/name limits, POI point order) and gets what it needs for
 //! anchors, the bbox and the text table.
 
+use std::ops::Range;
+
 /// The ten canonical POI class codes, in the image's header `class_mode` order.
 pub const CANONICAL_CLASSES: [[u8; 2]; 10] =
     [*b"AD", *b"AE", *b"AF", *b"CA", *b"DA", *b"DH", *b"HA", *b"HB", *b"IE", *b"IG"];
@@ -27,6 +29,10 @@ struct Cursor<'a> {
 impl<'a> Cursor<'a> {
     fn new(b: &'a [u8]) -> Self {
         Cursor { b, pos: 0 }
+    }
+
+    fn at(b: &'a [u8], pos: usize) -> Self {
+        Cursor { b, pos }
     }
 
     fn left(&self) -> usize {
@@ -186,11 +192,7 @@ pub fn decode_roads(data: &[u8]) -> Result<Roads, String> {
     decode_roads_inner(data).map_err(|e| format!("roads: {e}"))
 }
 
-fn decode_roads_inner(data: &[u8]) -> Result<Roads, String> {
-    let mut c = Cursor::new(data);
-    if c.u8()? != 3 {
-        return Err("not version 3".into());
-    }
+fn parse_road_strings(c: &mut Cursor<'_>) -> Result<Vec<RnString>, String> {
     let nstrings = c.count("RN string count", 0, 0xFFFF)?;
     let mut strings = Vec::new();
     for i in 0..nstrings {
@@ -200,8 +202,43 @@ fn decode_roads_inner(data: &[u8]) -> Result<Roads, String> {
         std::str::from_utf8(&bytes).map_err(|_| format!("RN string {i} is not UTF-8"))?;
         strings.push(RnString { bytes, off });
     }
+    Ok(strings)
+}
+
+/// Parses a road RN string table at `at` (without the source version byte); offsets are from the start of
+/// `data`. Returns the strings and the offset just past the table.
+pub(crate) fn parse_road_string_table(data: &[u8], at: usize) -> Result<(Vec<RnString>, usize), String> {
+    if at > data.len() {
+        return Err("string table starts past the end of the segment".into());
+    }
+    let mut c = Cursor::at(data, at);
+    let strings = parse_road_strings(&mut c)?;
+    Ok((strings, c.pos))
+}
+
+/// The raw record ranges of a valid source roads layer and the end of its string table.
+pub struct RoadLayout {
+    pub table_end: usize,
+    pub ranges: Vec<Range<usize>>,
+}
+
+fn decode_roads_inner(data: &[u8]) -> Result<Roads, String> {
+    decode_roads_layout_inner(data, None).map(|(roads, _)| roads)
+}
+
+fn decode_roads_layout_inner(
+    data: &[u8],
+    mut ranges: Option<&mut Vec<Range<usize>>>,
+) -> Result<(Roads, usize), String> {
+    let mut c = Cursor::new(data);
+    if c.u8()? != 3 {
+        return Err("not version 3".into());
+    }
+    let strings = parse_road_strings(&mut c)?;
+    let table_end = c.pos;
     let mut chains: Vec<RoadChain> = Vec::new();
     while c.pos < c.b.len() {
+        let start = c.pos;
         let nv = c.svarint()?;
         if nv > MAX_CHAIN as i32 {
             return Err(format!("chain has {nv} points, more than the radio's limit of {MAX_CHAIN}"));
@@ -278,6 +315,9 @@ fn decode_roads_inner(data: &[u8]) -> Result<Roads, String> {
         }
         let primary_class = *classes.iter().min().ok_or_else(|| "chain has no edges".to_string())?;
         chains.push(RoadChain { points, classes, rn, primary_class, length });
+        if let Some(output) = ranges.as_deref_mut() {
+            output.push(start..c.pos);
+        }
     }
     for (i, pair) in chains.windows(2).enumerate() {
         let (a, b) = (&pair[0], &pair[1]);
@@ -306,7 +346,14 @@ fn decode_roads_inner(data: &[u8]) -> Result<Roads, String> {
     if c.pos != data.len() {
         return Err("trailing bytes".into());
     }
-    Ok(Roads { strings, chains })
+    Ok((Roads { strings, chains }, table_end))
+}
+
+/// Validates a source roads layer and returns its record byte ranges and the end of its string table.
+pub fn road_layout(data: &[u8]) -> Result<RoadLayout, String> {
+    let mut ranges = Vec::new();
+    let (_, table_end) = decode_roads_layout_inner(data, Some(&mut ranges)).map_err(|e| format!("roads: {e}"))?;
+    Ok(RoadLayout { table_end, ranges })
 }
 
 /// Signed doubled shoelace area of a ring (implicit closing edge), in grid units squared.
@@ -336,9 +383,17 @@ pub fn decode_resa(data: &[u8]) -> Result<Polygons, String> {
 }
 
 fn decode_polygons_inner(data: &[u8]) -> Result<Polygons, String> {
+    decode_polygons_layout_inner(data, None)
+}
+
+fn decode_polygons_layout_inner(
+    data: &[u8],
+    mut ranges: Option<&mut Vec<Range<usize>>>,
+) -> Result<Polygons, String> {
     let mut c = Cursor::new(data);
     let mut features: Vec<Feature> = Vec::new();
     while c.pos < c.b.len() {
+        let start = c.pos;
         let nrings = c.count("feature ring count", 1, i32::MAX)?;
         if nrings > c.left() {
             return Err(format!("{nrings} rings cannot fit in {} remaining bytes", c.left()));
@@ -366,6 +421,9 @@ fn decode_polygons_inner(data: &[u8]) -> Result<Polygons, String> {
             rings.push(points);
         }
         features.push(Feature { rings, net_area: signed.abs() });
+        if let Some(output) = ranges.as_deref_mut() {
+            output.push(start..c.pos);
+        }
     }
     for (i, pair) in features.windows(2).enumerate() {
         if pair[0].net_area < pair[1].net_area {
@@ -379,6 +437,13 @@ fn decode_polygons_inner(data: &[u8]) -> Result<Polygons, String> {
         }
     }
     Ok(Polygons { features })
+}
+
+/// Validates a source polygon layer and returns its feature byte ranges.
+pub fn polygon_ranges(data: &[u8]) -> Result<Vec<Range<usize>>, String> {
+    let mut ranges = Vec::new();
+    decode_polygons_layout_inner(data, Some(&mut ranges)).map_err(|e| format!("polygons: {e}"))?;
+    Ok(ranges)
 }
 
 /// Decodes the rail layer: chains of 2..=128 points until the end.

@@ -1,4 +1,4 @@
-//! `tmap pack` and `tmap check`: the command-line front end of the TMAP v1 packer (`docs/TMAP_FORMAT.md`).
+//! `tmap pack` and `tmap check`: the command-line front end of the TMAP packer (`docs/TMAP_FORMAT.md`).
 
 use ferrite_console_core::shape::FontBook;
 use ferrite_console_core::tmap::{check, pack, PackOptions, TileInput};
@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  tmap pack --fonts <dir> --out <image> --manifest <json> [--generation N] <tile-prefix>...\n  tmap check <image> [--manifest <json>]"
+        "usage:\n  tmap pack --fonts <dir> --out <image> --manifest <json> [--generation N] [--format 1|2] <tile-prefix>...\n  tmap check <image> [--manifest <json>]"
     );
     std::process::exit(2);
 }
@@ -28,6 +28,7 @@ fn print_size_table(m: &ferrite_console_core::tmap::Manifest) {
         ("  rail", s.rail),
         ("  poi", s.poi),
         ("  five layers", s.layers),
+        ("block index", s.block_index),
         ("anchors", s.anchors),
         ("text", s.text),
         ("glyphs", s.glyphs),
@@ -53,6 +54,7 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
     let mut out: Option<PathBuf> = None;
     let mut manifest: Option<PathBuf> = None;
     let mut generation = 1u32;
+    let mut format = 2u16;
     let mut prefixes: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -76,6 +78,14 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
                     .ok_or("--generation needs a number")?
                     .parse()
                     .map_err(|_| "--generation is not a u32")?;
+            }
+            "--format" => {
+                i += 1;
+                format = match args.get(i).ok_or("--format needs 1 or 2")?.as_str() {
+                    "1" => 1,
+                    "2" => 2,
+                    other => return Err(format!("--format {other} is not 1 or 2")),
+                };
             }
             "-h" | "--help" => usage(),
             a if a.starts_with("--") => return Err(format!("unknown option {a}")),
@@ -107,7 +117,7 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
         };
         tiles.push(tile);
     }
-    let packed = pack(&tiles, &PackOptions { fonts: Some(fonts), generation })?;
+    let packed = pack(&tiles, &PackOptions { fonts: Some(fonts), generation, format })?;
     std::fs::write(&out, &packed.image).map_err(|e| format!("{}: {e}", out.display()))?;
     let json = serde_json::to_string_pretty(&packed.manifest).map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, json).map_err(|e| format!("{}: {e}", manifest_path.display()))?;

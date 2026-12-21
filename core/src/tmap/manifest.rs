@@ -1,5 +1,6 @@
-//! The packer's JSON manifest (`TMAP_FORMAT.md` §5.4). It describes the image that was written: tiles, bboxes,
-//! layers, anchors, text entries, skipped RNs, U+FFFD names, class modes, glyphs, segment offsets/CRCs and size.
+//! The packer's JSON manifest (`TMAP_FORMAT.md` §5.4). It describes the image that was written: its format
+//! version, tiles, bboxes, layers, block indexes, anchors, text entries, skipped RNs, U+FFFD names, class modes,
+//! glyphs, segment offsets/CRCs and size.
 
 use serde::Serialize;
 
@@ -30,6 +31,22 @@ pub struct LayerLens {
     pub poi: u32,
 }
 
+/// The block grid of one layer segment in version 2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct BlockCounts {
+    pub nbx: u16,
+    pub nby: u16,
+}
+
+/// A tile's version 2 block grids and block index bytes (headers and entry tables of roads, hyda and resa).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct TileBlocks {
+    pub roads: BlockCounts,
+    pub hyda: BlockCounts,
+    pub resa: BlockCounts,
+    pub index_bytes: u32,
+}
+
 /// The seven segments of one tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct TileSegments {
@@ -53,6 +70,7 @@ pub struct TileManifest {
     pub skipped_rn: Vec<String>,
     pub fffd_names: Vec<String>,
     pub segments: TileSegments,
+    pub blocks: Option<TileBlocks>,
 }
 
 /// One POI class's text mode: `mode` 0 pinyin, 1 UTF-8, with the reason for a pinyin class.
@@ -83,6 +101,8 @@ pub struct SizeTable {
     pub rail: u32,
     pub poi: u32,
     pub layers: u32,
+    /// Version 2 block headers and entry tables (also counted inside the roads/hyda/resa segment lengths).
+    pub block_index: u32,
     pub anchors: u32,
     pub text: u32,
     pub glyphs: u32,
@@ -93,6 +113,7 @@ pub struct SizeTable {
 /// The whole manifest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Manifest {
+    pub version: u16,
     pub generation: u32,
     pub total_len: u32,
     pub image_crc32: u32,
@@ -110,6 +131,7 @@ mod tests {
     #[test]
     fn manifest_serializes_its_sections() {
         let m = Manifest {
+            version: 2,
             generation: 2,
             total_len: 4096,
             image_crc32: 0x1234_5678,
@@ -125,6 +147,7 @@ mod tests {
                 rail: 0,
                 poi: 0,
                 layers: 0,
+                block_index: 0,
                 anchors: 0,
                 text: 0,
                 glyphs: 0,
@@ -133,6 +156,7 @@ mod tests {
             },
         };
         let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v["version"], 2);
         assert_eq!(v["total_len"], 4096);
         assert_eq!(v["image_crc32"], 0x1234_5678u32);
         assert_eq!(v["class_modes"][0]["class"], "AD");

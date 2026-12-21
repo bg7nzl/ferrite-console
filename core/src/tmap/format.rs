@@ -1,11 +1,14 @@
-//! TMAP v1's constants, little-endian helpers, header and tile directory entry (`TMAP_FORMAT.md` §2).
+//! TMAP's constants, little-endian helpers, header and tile directory entry (`TMAP_FORMAT.md` §2).
 //! The radio's reader is `ferrite_core::tmap::image`; this is the writer's matching codec.
 
 use crate::firmware::crc32;
 
 pub const MAGIC: [u8; 4] = *b"TMAP";
 pub const GLYPH_MAGIC: [u8; 4] = *b"TMGL";
-pub const VERSION: u16 = 1;
+/// The format version the packer writes.
+pub const VERSION: u16 = 2;
+/// The oldest format version the packer and checker still read.
+pub const VERSION_MIN: u16 = 1;
 pub const HEADER_LEN: u32 = 64;
 pub const DIR_OFF: u32 = 4096;
 pub const TILE_LEN: u32 = 128;
@@ -47,6 +50,7 @@ impl Seg {
 /// The 64-byte header at offset 0 (`TMAP_FORMAT.md` §2.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
+    pub version: u16,
     pub total_len: u32,
     pub generation: u32,
     pub ntiles: u16,
@@ -67,8 +71,9 @@ impl Header {
         if b[..4] != MAGIC {
             return Err("header: no TMAP magic".into());
         }
-        if le16(b, 4) != VERSION {
-            return Err(format!("header: version {} is not {VERSION}", le16(b, 4)));
+        let version = le16(b, 4);
+        if !(VERSION_MIN..=VERSION).contains(&version) {
+            return Err(format!("header: version {version} is not {VERSION_MIN}..={VERSION}"));
         }
         if le16(b, 6) != HEADER_LEN as u16 {
             return Err(format!("header: header_len {} is not 64", le16(b, 6)));
@@ -123,6 +128,7 @@ impl Header {
             return Err("header: reserved field is not zero".into());
         }
         Ok(Header {
+            version,
             total_len,
             generation: le32(b, 12),
             ntiles,
@@ -143,7 +149,7 @@ impl Header {
     pub fn encode(&self) -> [u8; HEADER_LEN as usize] {
         let mut b = [0u8; HEADER_LEN as usize];
         b[..4].copy_from_slice(&MAGIC);
-        b[4..6].copy_from_slice(&VERSION.to_le_bytes());
+        b[4..6].copy_from_slice(&self.version.to_le_bytes());
         b[6..8].copy_from_slice(&(HEADER_LEN as u16).to_le_bytes());
         b[8..12].copy_from_slice(&self.total_len.to_le_bytes());
         b[12..16].copy_from_slice(&self.generation.to_le_bytes());
@@ -255,6 +261,7 @@ mod tests {
 
     fn header() -> Header {
         Header {
+            version: VERSION,
             total_len: 4096,
             generation: 3,
             ntiles: 0,
@@ -281,8 +288,16 @@ mod tests {
         let mut bad = bytes;
         bad[18] = 0;
         assert!(Header::decode(&bad).unwrap_err().contains("flags"));
+        let mut h1 = header();
+        h1.version = 1;
+        let b1 = h1.encode();
+        assert_eq!(&b1[4..6], &1u16.to_le_bytes());
+        assert_eq!(Header::decode(&b1).unwrap(), h1);
         let mut bad = bytes;
-        bad[4] = 2;
+        bad[4] = 3;
+        assert!(Header::decode(&bad).unwrap_err().contains("version"));
+        let mut bad = bytes;
+        bad[4] = 0;
         assert!(Header::decode(&bad).unwrap_err().contains("version"));
         let mut bad = bytes;
         bad[48] = 2;
