@@ -61,7 +61,8 @@ class Maps {
   /** A write is running now (the Abort button acts on it). */
   writing = $state(false);
 
-  private image: MapImage | null = null;
+  /** The packed image (reactive, so the page's Write gate sees it change). */
+  private image = $state.raw<MapImage | null>(null);
   private aborting = false;
   /** The last generation packed or read from the radio, so the next pack uses previous + 1. */
   private lastGeneration = 0;
@@ -76,9 +77,14 @@ class Maps {
     if (!l || l.firmware !== MAP_LAYOUT || l.chip !== MAP_LAYOUT) {
       return `Writing the map needs layout ${MAP_LAYOUT}: finish the update first (this radio stores layout ${l?.firmware ?? "?"}, its data is in layout ${l?.chip ?? "?"}).`;
     }
-    if (!this.image || !this.manifest) return "Pack the tile files first.";
-    if (this.held && this.held.version !== P.map.version) {
-      return `This radio reads map format version ${this.held.version}; Console packs version ${P.map.version}.`;
+    // Read all three before deciding: a short-circuit leaves the unread ones out of the page's derived, which
+    // then never learns that a tile set was packed or that the radio answered.
+    const hasImage = this.image !== null;
+    const hasManifest = this.manifest !== null;
+    const held = this.held;
+    if (!hasImage || !hasManifest) return "Pack the tile files first.";
+    if (held && held.version !== P.map.version) {
+      return `This radio reads map format version ${held.version}; Console packs version ${P.map.version}.`;
     }
     return "";
   }
