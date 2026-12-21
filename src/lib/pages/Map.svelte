@@ -91,6 +91,15 @@
   {#if maps.notice}<div class="pg-banner ok" aria-live="polite" data-k="map-notice">{maps.notice}</div>{/if}
   {#if maps.verified}<div class="pg-banner ok" data-k="verified">Verified: the image read back with the packer's CRC.</div>{/if}
 
+  <section class="notice" aria-label="Map data notice" data-k="map-data-notice">
+    <p>
+      本功能仅提供数据处理与写入，不提供任何地图数据。请自行登录天地图数据下载页（<a href="https://cloudcenter.tianditu.gov.cn/dataDownload" target="_blank" rel="noopener noreferrer">https://cloudcenter.tianditu.gov.cn/dataDownload</a>），注册并下载 1:25 万公众版底图压缩包，再用本软件选择该压缩包，写入你自己控制的设备。
+    </p>
+    <p>
+      写入的数据仅限本人自用：不得转让、分发、出租或公开共享，也不得作为对外产品、服务或客户交付物的一部分。公开使用前，须依法完成地图审核并注明来源。设备转交、出售或报废前，请先删除其中的地图数据。
+    </p>
+  </section>
+
   <section aria-label="Tile files">
     <h3>Tile files</h3>
     <p class="sub small">
@@ -264,6 +273,24 @@
   }
   .small {
     font-size: 12px;
+  }
+  .notice {
+    margin: 8px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .notice p {
+    margin: 0 0 6px;
+  }
+  .notice p:last-child {
+    margin-bottom: 0;
+  }
+  .notice a {
+    color: inherit;
   }
   .mono {
     font-family: var(--mono, monospace);
