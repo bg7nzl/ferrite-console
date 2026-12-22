@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const AGO_UNKNOWN: u32 = u32::MAX;
 
 /// The sources a record names (LINK-42).
-pub const SOURCES: [&str; 8] = ["APRS", "Pager", "SAME", "DSC", "AIS", "DTMF", "Selcall", "GPS"];
+pub const SOURCES: [&str; 9] = ["APRS", "Pager", "SAME", "DSC", "AIS", "DTMF", "Selcall", "GPS", "FTX"];
 
 /// One record, with what its source's ID, x and y mean spelled out (`detail`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
