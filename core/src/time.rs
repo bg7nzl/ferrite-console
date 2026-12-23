@@ -274,6 +274,7 @@ mod tests {
     use super::*;
     use ferrite_core::link::Status;
 
+    #[allow(clippy::too_many_arguments)]
     fn answer(
         clock_valid: bool,
         source: u8,
@@ -342,8 +343,8 @@ mod tests {
                 Some(i as u64 + 1),
                 10_000 + i as u64 * 100,
                 10_010 + i as u64 * 100,
-                ((origin + t1) as f64 + offsets[i]) as u64,
-                ((origin + t4) as f64 + offsets[i]) as u64,
+                ((origin + t1) + offsets[i]) as u64,
+                ((origin + t4) + offsets[i]) as u64,
             );
             samples.push(sample(t1, t4, a));
         }

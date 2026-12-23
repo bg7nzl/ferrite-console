@@ -75,6 +75,20 @@ test("clock formatting: uncertainty precision caps the shown offset precision", 
   assert.equal(fine.exact, "+1234.56 ms");
   assert.equal(formatOffset(1234.567, 2).exact, "+1234.567 ms");
   assert.equal(formatOffset(12.4, 25).summary, "Radio is 10 ms fast ± 25 ms");
+  // Sub-millisecond uncertainty keeps the matching seconds precision (3 - exp decimals).
+  const subMs = formatOffset(1234.5, 0.4);
+  assert.equal(subMs.magnitude, "1.2345 s");
+  assert.equal(subMs.summary, "Radio is 1.2345 s fast ± 0.4 ms");
+  assert.equal(subMs.exact, "+1234.5 ms");
+  const finer = formatOffset(1234.567, 0.04);
+  assert.equal(finer.magnitude, "1.23457 s");
+  assert.equal(finer.summary, "Radio is 1.23457 s fast ± 0.04 ms");
+  assert.equal(finer.exact, "+1234.567 ms");
+  assert.equal(formatOffset(1234.5, 0.04).magnitude, "1.2345 s");
+  // The same precision applies to a minutes remainder.
+  assert.equal(formatOffset(61_234.5, 0.4).magnitude, "1 min 1.2345 s");
+  assert.equal(formatOffset(61_234.567, 0.04).magnitude, "1 min 1.23457 s");
+  assert.equal(formatOffset(61_234.567, 0.04).exact, "+61234.567 ms");
 
   assert.equal(formatUncertainty(2), "± 2 ms");
   assert.equal(formatUncertainty(2.5), "± 2.5 ms");

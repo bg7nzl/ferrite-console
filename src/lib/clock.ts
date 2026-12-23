@@ -74,12 +74,12 @@ export function formatOffsetMagnitude(magnitudeMs: number, stepMs: number): stri
   const ms = Math.abs(Number.isFinite(magnitudeMs) ? magnitudeMs : 0);
   const exp = Math.floor(Math.log10(Number.isFinite(stepMs) && stepMs > 0 ? stepMs : 1));
   if (ms < 1000) return `${trimNum(ms, Math.max(0, -exp))} ms`;
-  if (ms < 60_000) return `${trimNum(ms / 1000, Math.max(0, 3 + exp))} s`;
+  if (ms < 60_000) return `${trimNum(ms / 1000, Math.max(0, 3 - exp))} s`;
   if (ms < HOUR_MS) {
     const m = Math.floor(ms / 60_000);
     const rem = ms - m * 60_000;
     if (rem < 0.5) return `${m} min`;
-    return `${m} min ${trimNum(rem / 1000, Math.max(0, 3 + exp))} s`;
+    return `${m} min ${trimNum(rem / 1000, Math.max(0, 3 - exp))} s`;
   }
   if (ms < DAY_MS) {
     const h = Math.floor(ms / HOUR_MS);
