@@ -2,7 +2,7 @@
   // Satellites (manual chapter 28a; SAT-2, SAT-9, SAT-13, SAT-15, SAT-18, SAT-21, SAT-26, SAT-27): the satellites an
   // FM handheld can work, from data.ferritefw.dev (CelesTrak's elements, SatNOGS DB's transponders), your own from a
   // pasted TLE, and what the radio holds. A tick per satellite picks it for the radio (32 places); Write puts the
-  // picked ones on it with its clock and the magnetic declination.
+  // picked ones on it with the magnetic declination at its position.
   import { satellites, ageDays, ageLevel, declText } from "../satellites.svelte";
   import { radio } from "../radio.svelte";
   import { loadCore, P, satNextPasses, type SatCustomTp, type SatPass, type SatRow, type SatTp } from "../core";
@@ -160,7 +160,7 @@
         class="btn primary"
         disabled={!supported || busy || !file || !satellites.toWrite.length}
         onclick={() => ((customNote = ""), satellites.write())}
-        title="Write the satellite list to the radio, with its clock and the magnetic declination at its position">Write to radio</button
+        title="Write the satellite list to the radio, with the magnetic declination at its position">Write to radio</button
       >
     </div>
     <div class="grp">
@@ -176,10 +176,6 @@
       <label class="check" title="On each connect, a radio holding satellites gets fresh elements when the list is newer (at most once a day)">
         <input type="checkbox" checked={satellites.auto} onchange={(e) => (satellites.auto = e.currentTarget.checked)} />
         Keep satellites up to date
-      </label>
-      <label class="check" title="On each connect, the radio's clock is set from this computer (a radio loses its clock when switched off), unless it already has GPS time">
-        <input type="checkbox" checked={satellites.setClock} onchange={(e) => (satellites.setClock = e.currentTarget.checked)} />
-        Set the radio's clock on connect
       </label>
     </div>
   </div>
@@ -333,7 +329,7 @@
         <p class="sub small" data-radio-info>
           On the radio: {satellites.held.length} of {max} satellites · declination {declText(satellites.info?.decl ?? null)} · list of {satellites.info?.stamp
             ? new Date(satellites.info.stamp * 1000).toISOString().slice(0, 10)
-            : "unknown"} · written {date(satellites.info?.written ?? 0)} · radio clock {satellites.clock?.now ? `${date(satellites.clock.now)} (${satellites.clock.source === "GPS" ? "GPS" : "set"})` : "not set"}
+            : "unknown"} · written {date(satellites.info?.written ?? 0)}
         </p>
       {/if}
       <p class="sub small">

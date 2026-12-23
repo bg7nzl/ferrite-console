@@ -20,8 +20,8 @@ test("bluetooth: Live View from the radio's updates, keys, a lost update put rig
   const ui = await state(page, (f) => f.radio.ui);
   expect(ui.cards.length).toBeGreaterThan(0);
 
-  // The connect's own errands done first (the clock, SAT-21's satellites written again with fresh elements: Live View
-  // waits while Console is busy): nothing sent for 2.5 s, Console not busy and Live View by updates again.
+  // The connect's own errands done first (SAT-21's satellites written again with fresh elements: Live View waits
+  // while Console is busy): nothing sent for 2.5 s, Console not busy and Live View by updates again.
   await expect
     .poll(
       async () => {

@@ -1,14 +1,13 @@
 // Satellite mode's satellites (manual chapter 28a: SAT-2, SAT-3, SAT-13, SAT-15, SAT-18, SAT-21, SAT-26, SAT-27;
 // LINK-63 – LINK-65): data.ferritefw.dev's satellites/sats.json (through sitedata.ts, kept for offline use), the
 // FM-workable list with the owner's own satellites (SAT-26, from a pasted TLE), the picks (SAT-27: which go on the
-// radio, 32 at most), what the radio holds (READ_MANY of SAT and SAT_INFO), and the write: the clock, then the picked
+// radio, 32 at most), what the radio holds (READ_MANY of SAT and SAT_INFO), and the write: the picked
 // satellites (clear all, records 0..n-1 in order), then the info record with the WMM2025 declination at the radio's
 // position. With "Keep satellites up to date" on, each connect writes the picks when they or the file changed
 // (SAT-21: at most once a day).
 import { untrack } from "svelte";
 import {
   P,
-  clockOf,
   loadCore,
   parsePlace,
   satHeld,
@@ -20,7 +19,6 @@ import {
   satCustom,
   type SatCustom,
   wmmDeclination,
-  type RadioClock,
   type SatInfo,
   type SatRow,
   type SatsFile,
@@ -34,7 +32,6 @@ import { merged, picked, toggle, RS44 } from "./satpicks";
 import { fetchRs44, rs44Custom, upsertCustom } from "./satrs44";
 
 const AUTO_KEY = "satsAutoSync";
-const CLOCK_KEY = "clockOnConnect";
 /** SAT-27: the picked catalogue numbers (absent: the default, never changed). */
 const PICKS_KEY = "satsPicks";
 /** SAT-26: the owner's own satellites, as typed (`SatCustom[]`). */
@@ -62,14 +59,6 @@ function keep(key: string, v: unknown) {
 export { ISS, ageDays, ageLevel, declText } from "./satage";
 import { declText } from "./satage";
 
-function storedClock(): boolean {
-  try {
-    return localStorage.getItem(CLOCK_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
-
 function storedAuto(): boolean {
   try {
     return localStorage.getItem(AUTO_KEY) !== "off";
@@ -88,10 +77,9 @@ class Satellites {
   /** The file came from the offline copy (the server couldn't be reached). */
   fileKept = $state(false);
   loadingFile = $state(false);
-  /** What the radio holds: its satellites (null: not read), the info record, its clock. */
+  /** What the radio holds: its satellites (null: not read) and the info record. */
   held = $state.raw<SatRow[] | null>(null);
   info = $state.raw<SatInfo | null>(null);
-  clock = $state.raw<RadioClock | null>(null);
   /** The link the radio's list was read on. */
   private heldFor: Link | null = null;
   busy = $state("");
@@ -109,20 +97,6 @@ class Satellites {
     this.#auto = v;
     try {
       localStorage.setItem(AUTO_KEY, v ? "on" : "off");
-    } catch {
-      /* not kept */
-    }
-  }
-  /** "Set the radio's clock on connect" (LINK-65), on to start: a radio that loses its clock at power-off (GPS-23)
-   * gets this computer's time at each connect, unless its clock is already from GPS. */
-  #setClock = $state(storedClock());
-  get setClock() {
-    return this.#setClock;
-  }
-  set setClock(v: boolean) {
-    this.#setClock = v;
-    try {
-      localStorage.setItem(CLOCK_KEY, v ? "on" : "off");
     } catch {
       /* not kept */
     }
@@ -358,7 +332,7 @@ class Satellites {
     untrack(() => void this.readRadio().catch(() => {}));
   }
 
-  /** The radio's satellites, info record and clock. Holds the link (the Live View pauses). */
+  /** The radio's satellites and info record. Holds the link (the Live View pauses). */
   async readRadio(): Promise<void> {
     const link = radio.connectedLink;
     if (!link) throw new Error("Connect to a radio first.");
@@ -384,10 +358,8 @@ class Satellites {
       if (s && i < P.limits.sats) held.push(s);
     }
     const info = (await link.readMany(P.what.SAT_INFO, 0, 1)).get(0);
-    const c = await link.ok(P.msg.CLOCK);
     this.held = held;
     this.info = info?.length ? satInfoOf(info) : null;
-    this.clock = clockOf(c);
   }
 
   /**
@@ -425,13 +397,10 @@ class Satellites {
   }
 
   /**
-   * SAT-3, LINK-63 – LINK-65: the clock, the list (clear all, then records 0..n-1 in order) and the info record with
+   * SAT-3, LINK-63 – LINK-64: the list (clear all, then records 0..n-1 in order) and the info record with
    * the declination and the file's build time. Returns where the declination came from (or that there was none).
    */
   private async writeOn(link: Link, records: Uint8Array[], stamp: number): Promise<string> {
-    const clock = new Uint8Array(4);
-    new DataView(clock.buffer).setUint32(0, nowS(), true);
-    await link.ok(P.msg.CLOCK, clock);
     const pos = await this.position(link);
     const decl = pos ? wmmDeclination(pos.lat, pos.lon, nowS()) : null;
     await link.writeRecords(P.what.SAT, [{ index: P.satAll, record: new Uint8Array() }, ...records.map((record, index) => ({ index, record }))]);
@@ -452,7 +421,7 @@ class Satellites {
     try {
       const how = await this.writeOn(link, this.records(rows), f.built);
       this.heldFor = link;
-      this.notice = `Wrote ${rows.length} ${rows.length === 1 ? "satellite" : "satellites"} and set the radio's clock; ${how}.`;
+      this.notice = `Wrote ${rows.length} ${rows.length === 1 ? "satellite" : "satellites"}; ${how}.`;
     } catch (e) {
       this.error = `The satellites didn't write: ${(e as Error).message}`;
     } finally {
@@ -461,7 +430,7 @@ class Satellites {
   }
 
   /**
-   * SAT-21, on each connect: the picked satellites (SAT-27) go on the radio (with the declination and clock) when the radio's set
+   * SAT-21, on each connect: the picked satellites (SAT-27) go on the radio (with the declination) when the radio's set
    * isn't the picked set (a radio holding none too) or the list is newer than its data, and Console last wrote them more
    * than a day ago; each keeps the starting settings the radio held for it. No prompt; a toast says so. Quiet when
    * anything fails (the page shows errors when opened).
@@ -472,18 +441,6 @@ class Satellites {
     let busy = false;
     try {
       await loadCore();
-      if (this.supported && this.setClock) {
-        try {
-          const c = clockOf(await link.ok(P.msg.CLOCK));
-          if (c?.source !== "GPS") {
-            const t = new Uint8Array(4);
-            new DataView(t.buffer).setUint32(0, nowS(), true);
-            await link.ok(P.msg.CLOCK, t);
-          }
-        } catch {
-          /* the radio keeps its own clock */
-        }
-      }
       if (!this.supported || !this.auto) return;
       busy = true;
       radio.busy = this.busy = "Checking the radio's satellites";
