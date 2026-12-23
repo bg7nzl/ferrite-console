@@ -131,6 +131,30 @@ async function ready(page: Page) {
   await expect.poll(() => state(page, (f: any) => f.satellites.busy as string), { timeout: long }).toBe("");
 }
 
+/** A connect may skip the auto-sync only when the radio already holds the same picks and data as new as the file. */
+async function expectHeldCurrent(page: Page, n: number) {
+  const s = await state(page, (f: any) => ({
+    held: (f.satellites.held as { id: number }[] | null)?.map((x) => x.id).sort((a, b) => a - b) ?? [],
+    picks: (f.satellites.toWrite as { id: number }[]).map((x) => x.id).sort((a, b) => a - b),
+    built: f.satellites.file?.built as number | undefined,
+    stamp: f.satellites.info?.stamp as number | undefined,
+  }));
+  expect(s.picks.length, "no auto-write only when n satellites are already picked").toBe(n);
+  expect(s.held, "the radio already holds the same picked set").toEqual(s.picks);
+  expect(typeof s.built, "satellite list loaded").toBe("number");
+  expect(typeof s.stamp, "the radio's SAT_INFO was read").toBe("number");
+  expect(s.stamp!).toBeGreaterThanOrEqual(s.built!);
+}
+
+/** On connect: either the full auto-write happened, or the radio proves it already holds the current picks/file. */
+async function expectConnectSync(page: Page, frames: Request[], n: number) {
+  if ([...writes(frames, WHAT.SAT), ...writes(frames, WHAT.SAT_INFO)].length) {
+    expectSatWritten(frames, n, "auto-syncing on connect");
+  } else {
+    await expectHeldCurrent(page, n);
+  }
+}
+
 /** Write with the toolbar; the page's note says how many. */
 async function write(page: Page, n: number) {
   await toolbar(page).getByRole("button", { name: "Write to radio" }).click();
@@ -155,7 +179,7 @@ test("the list: only what an FM handheld can work, all written, with the declina
   await ready(page);
   expectNoClock(sent, "connecting");
   // A fresh radio auto-syncs on connect; a shared worker simulator may already hold these picks and fresh data.
-  if (writes(sent, WHAT.SAT).length) expectSatWritten(sent, 5, "auto-syncing on connect");
+  await expectConnectSync(page, sent, 5);
   await shot(page, info_, "satellites-01-list");
   const before = Math.floor(Date.now() / 1000);
   const at = sent.length;
@@ -189,7 +213,7 @@ test("SAT-21: a connect puts the picks on the radio when its set differs or the 
   await expect(listRows(page)).toHaveCount(5);
   await ready(page);
   expectNoClock(sent, "connecting");
-  if (writes(sent, WHAT.SAT).length) expectSatWritten(sent, 5, "auto-syncing on connect");
+  await expectConnectSync(page, sent, 5);
   const at = sent.length;
   await write(page, 5);
   expectNoClock(sent.slice(at), "writing the satellites");
