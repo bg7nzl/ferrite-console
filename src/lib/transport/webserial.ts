@@ -1,5 +1,5 @@
 // The programming cable through Chrome's Web Serial: 115200 8N1, raised with BAUD after HELLO (LINK-11, LINK-13.3).
-import type { Transport } from "./types";
+import type { Transport } from "./types.ts";
 
 /** Web Serial's read errors after which the port gives a new stream (the spec's non-fatal ones). */
 const NON_FATAL = new Set(["BufferOverrunError", "FramingError", "ParityError", "BreakError"]);
@@ -152,11 +152,12 @@ export class WebSerialTransport implements Transport {
     await this.port.close();
   }
 
-  write(bytes: Uint8Array): Promise<void> {
+  write(bytes: Uint8Array, onLastByte?: () => void): Promise<void> {
     const run = async () => {
       const w = this.port.writable!.getWriter();
       try {
         await w.write(bytes);
+        onLastByte?.();
       } finally {
         w.releaseLock();
       }

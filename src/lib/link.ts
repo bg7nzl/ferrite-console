@@ -17,16 +17,20 @@ import {
   parseHeard,
   parseHello,
   joinLog,
+  measureTime,
   parseLogPage,
   parseMsgs,
   parseInfo,
   parseTextChunk,
+  parseTimeSetAnswer,
   recordReader,
   statusText,
   stateParse,
   subscribePayload,
+  timeSetPayload,
   tunePayload,
   type Answer,
+  type ClockMeasurement,
   type Hello,
   type Info,
   type Layouts,
@@ -34,18 +38,20 @@ import {
   type Message,
   type PlanOp,
   type Station,
-} from "./core";
-import { sleep, type Transport } from "./transport/types";
-import { debugLog } from "./debuglog";
-import { dataAgain, STREAM_RETRY_SKIP, UnlockStrip, answerTimer, streamFate } from "./linkbits";
+  type TimeSetAnswer,
+} from "./core.ts";
+import { sleep, type Transport } from "./transport/types.ts";
+import { debugLog } from "./debuglog.ts";
+import { dataAgain, STREAM_RETRY_SKIP, UnlockStrip, answerTimer, streamFate } from "./linkbits.ts";
 
 /** A message type's name for the debug log ("WRITE_MANY"). */
 const msgName = (ty: number) => Object.entries(P.msg).find(([, v]) => v === ty)?.[0] ?? `0x${ty.toString(16)}`;
 /** Requests that may be sent twice: they read, or set what they set again (a lost answer's retry; BEGIN only says how
- *  many records follow, before any has gone). */
-const twiceOk = (ty: number, payload: Uint8Array) =>
+ *  many records follow, before any has gone). FR-2: read-only TIME_SYNC may retry; FR-4/§6.3: TIME_SET never may. */
+export const twiceOk = (ty: number, payload: Uint8Array) =>
   (ty !== P.msg.CLOCK || payload.length === 0) && // a CLOCK that sets the time goes once: again, it would be late
-  [P.msg.INFO, P.msg.UI, P.msg.STATE, P.msg.READ, P.msg.READ_MANY, P.msg.USED, P.msg.BEGIN, P.msg.LOG_READ, P.msg.HEARD, P.msg.MSGS, P.msg.CLOCK, P.msg.SUBSCRIBE, P.msg.DATA_READ].includes(ty);
+  ty !== P.msg.TIME_SET && // a TIME_SET may already have applied: never sent twice
+  [P.msg.INFO, P.msg.UI, P.msg.STATE, P.msg.READ, P.msg.READ_MANY, P.msg.USED, P.msg.BEGIN, P.msg.LOG_READ, P.msg.HEARD, P.msg.MSGS, P.msg.CLOCK, P.msg.TIME_SYNC, P.msg.SUBSCRIBE, P.msg.DATA_READ].includes(ty);
 /** Asked every few hundred ms while Live View runs: logged only when they fail. */
 const quiet = (ty: number) => ty === P.msg.UI || ty === P.msg.STATE;
 
@@ -55,37 +61,56 @@ export const CLIENT_NAME = "Cementite Console";
 export const cableFastRates = (): number[] => P.timing.cable_fast_rates;
 
 export class RadioError extends Error {
-  constructor(
-    readonly ty: number,
-    readonly status: number,
-    rest: Uint8Array = new Uint8Array(),
-  ) {
+  readonly ty: number;
+  readonly status: number;
+  readonly rest: Uint8Array;
+  constructor(ty: number, status: number, rest: Uint8Array = new Uint8Array()) {
     super(statusText(status, rest));
+    this.ty = ty;
+    this.status = status;
+    this.rest = rest;
   }
 }
 
 export class TimeoutError extends Error {}
 
+/** FR-2/§6.1: a firmware without the time protocol (no caps bit 5, or `TIME_SYNC`/`TIME_SET` answers
+ *  `unknown type`). It is never replaced by the old `CLOCK` setting. */
+export class ClockUnsupportedError extends Error {
+  readonly why: "capability" | "unknown-type";
+  constructor(why: "capability" | "unknown-type") {
+    super("This radio's firmware doesn't support precise clock measurement or setting.");
+    this.why = why;
+  }
+}
+
 /** UPD-16: the radio's data waits in another layout (it shows D25 "Finish the update"): its records aren't there to
  *  read or write until Console moves the data (LINK-62). */
 export class LayoutPending extends Error {
-  constructor(readonly layouts: Layouts) {
+  readonly layouts: Layouts;
+  constructor(layouts: Layouts) {
     super(
       layouts.chip === 255
         ? "The radio's channels and settings are part way through a move: finish the update first (the banner at the top)."
         : `The radio's channels and settings are waiting in the old layout (layout ${layouts.chip}): finish the update first (the banner at the top, or Update Cementite).`,
     );
+    this.layouts = layouts;
   }
 }
 
 /** LINK-50: a stream's frame didn't come (lost on the way, or none in time); `got` is what came before it. */
 export class StreamGap extends Error {
-  constructor(readonly got: Uint8Array[]) {
+  readonly got: Uint8Array[];
+  constructor(got: Uint8Array[]) {
     super(`A stream frame was lost after ${got.length}.`);
+    this.got = got;
   }
 }
 
-type Waiter = { ty: number; seq: number; resolve: (a: Answer) => void };
+/** `t1`: when the transport handed this attempt's last byte over; `t4`: when the `onData` callback carrying the
+ *  answer's delimiter ran (FR-2). Both are `performance.now()` milliseconds, paired per attempt. */
+type Waiter = { ty: number; seq: number; resolve: (a: Answer) => void; t1?: number; t4?: number };
+type RawAnswer = { status: number; rest: Uint8Array; t1?: number; t4?: number };
 /** LINK-50: frames of one STREAM, numbered from its request's seq. */
 type StreamWaiter = { seq: number; frames: Uint8Array[]; done: (gap: boolean) => void; poke: () => void; onFrame?: (f: Uint8Array) => void };
 
@@ -122,19 +147,26 @@ export class Link {
   onEvent: (seq: number, payload: Uint8Array) => void = () => {};
   /** LINK-13.4: receive audio blocks (`AUDIO_DATA` payloads) while listening. */
   onAudio: (payload: Uint8Array) => void = () => {};
+  /** FR-2: the latest successful clock measurement; `setClock()` uses it unless a fresher one is passed. */
+  lastClockMeasurement: ClockMeasurement | null = null;
 
-  constructor(readonly t: Transport) {
+  readonly t: Transport;
+  constructor(t: Transport) {
+    this.t = t;
     // Decision 408: every link on the cable without compression (the Install page's and the restart probes' too:
     // the serial-comms review, Nov 17); Bluetooth with it.
     this.compress = t.kind !== "cable";
     t.onData = (bytes) => {
       if (this.closed) return;
-      this.take(this.unlockStrip.take(bytes));
+      // FR-2: T4 is the onData callback that carries the answer's 0 delimiter, before any unlock stripping/splitting.
+      const t4 = performance.now();
+      this.take(this.unlockStrip.take(bytes), t4);
     };
   }
 
-  /** Bytes from the transport to the session, and the answers and events they complete to their waiters. */
-  private take(bytes: Uint8Array) {
+  /** Bytes from the transport to the session, and the answers and events they complete to their waiters. `t4` is
+   *  the onData callback time that produced them (FR-2). */
+  private take(bytes: Uint8Array, t4: number) {
     if (this.closed || bytes.length === 0) return;
     const answers: Answer[] = JSON.parse(this.session.feed(bytes));
     for (const a of answers) {
@@ -174,6 +206,7 @@ export class Link {
       if (w && a.ty === (w.ty | 0x80)) {
         this.waiters.delete(a.seq);
         this.answeredAt.set(w.ty, this.frames);
+        w.t4 = t4;
         w.resolve(a);
       } else this.stray++;
     }
@@ -221,7 +254,7 @@ export class Link {
     payload: Uint8Array,
     timeoutMs = this.timeout(),
     resync = true,
-  ): Promise<{ status: number; rest: Uint8Array }> {
+  ): Promise<RawAnswer> {
     if (this.closed) throw new Error("not connected");
     const { HELLO } = P.msg;
     let resynced = !resync;
@@ -230,16 +263,23 @@ export class Link {
       // issue #95: a coded answer came out of step (a lost frame): HELLO first, rather than wait out this request too
       if (ty !== HELLO && this.session.lz_broken()) await this.resync();
       const seq = this.session.next_seq();
-      const { got, arm } = answerTimer<Answer>((resolve) => this.waiters.set(seq, { ty, seq, resolve }));
+      let waiter!: Waiter;
+      const { got, arm } = answerTimer<Answer>((resolve) => {
+        waiter = { ty, seq, resolve };
+        this.waiters.set(seq, waiter);
+      });
       const sent = performance.now();
-      await this.t.write(this.session.request(ty, payload, performance.now()));
+      const req = this.session.request(ty, payload, performance.now());
+      await this.t.write(req, () => {
+        waiter.t1 = performance.now();
+      });
       arm(timeoutMs); // issue #92: from when the bytes are written, not while they wait in the transport's queue
       const a = await got;
       if (this.closed) throw new Error("not connected");
       if (a) {
         if (!quiet(ty) || a.status !== 0)
           debugLog(`link ${msgName(ty)} #${seq} ${payload.length} B: status ${a.status} in ${(performance.now() - sent).toFixed(0)} ms`);
-        return { status: a.status, rest: new Uint8Array(a.rest) };
+        return { status: a.status, rest: new Uint8Array(a.rest), t1: waiter.t1, t4: waiter.t4 };
       }
       debugLog(`link ${msgName(ty)} #${seq} ${payload.length} B: NO ANSWER in ${timeoutMs} ms`);
       this.onLoss();
@@ -269,6 +309,39 @@ export class Link {
     }
   }
 
+  /** FR-2/§6.3: one request and at most one answer, never resent and never resynced or baud-fallback'd. Used by the
+   *  explicit `TIME_SET`, whose retry could apply a second time; BUSY is not retried either. */
+  private async askOnceRaw(ty: number, payload: Uint8Array, timeoutMs = this.timeout()): Promise<RawAnswer> {
+    if (this.closed) throw new Error("not connected");
+    const seq = this.session.next_seq();
+    let waiter!: Waiter;
+    const { got, arm } = answerTimer<Answer>((resolve) => {
+      waiter = { ty, seq, resolve };
+      this.waiters.set(seq, waiter);
+    });
+    const sent = performance.now();
+    const req = this.session.request(ty, payload, performance.now());
+    try {
+      await this.t.write(req, () => {
+        waiter.t1 = performance.now();
+      });
+    } catch (e) {
+      this.waiters.delete(seq);
+      throw e;
+    }
+    arm(timeoutMs); // issue #92: from when the bytes are written, not while they wait in the transport's queue
+    const a = await got;
+    if (this.closed) throw new Error("not connected");
+    if (a) {
+      if (!quiet(ty) || a.status !== 0)
+        debugLog(`link ${msgName(ty)} #${seq} ${payload.length} B: status ${a.status} in ${(performance.now() - sent).toFixed(0)} ms`);
+      return { status: a.status, rest: new Uint8Array(a.rest), t1: waiter.t1, t4: waiter.t4 };
+    }
+    this.waiters.delete(seq);
+    debugLog(`link ${msgName(ty)} #${seq} ${payload.length} B: NO ANSWER in ${timeoutMs} ms (not retried)`);
+    throw new TimeoutError(`No answer from the radio in ${(timeoutMs / 1000).toFixed(0)} s.`);
+  }
+
   /** A request that must succeed; `busy` is asked again for up to 3 s (a long press still held, the store busy). */
   private async okRaw(ty: number, payload: Uint8Array = new Uint8Array(), timeoutMs?: number): Promise<Uint8Array> {
     const end = performance.now() + P.timing.busy_retry_ms;
@@ -286,6 +359,55 @@ export class Link {
 
   ok(ty: number, payload: Uint8Array = new Uint8Array(), timeoutMs?: number) {
     return this.exclusive(() => this.okRaw(ty, payload, timeoutMs));
+  }
+
+  /**
+   * FR-2: a read-only four-timestamp measurement. Five `TIME_SYNC` samples go out in order inside one `exclusive`;
+   * each uses its own real T1 (last byte handed to the transport) and T4 (the `onData` callback carrying the
+   * answer's delimiter), and the core picks the smallest-delay sample. Caps bit 5 missing or `unknown type` is
+   * reported as [`ClockUnsupportedError`], never as a fallback `CLOCK` request.
+   */
+  measureClock(): Promise<ClockMeasurement> {
+    return this.exclusive(() => this.measureRaw());
+  }
+
+  /** Five samples, callers hold `exclusive` (also used by `setClock` when no recent measurement is available). */
+  private async measureRaw(): Promise<ClockMeasurement> {
+    if ((this.caps & P.caps.TIME_SYNC) === 0) throw new ClockUnsupportedError("capability");
+    const got: { t1: number; t4: number; rest: Uint8Array }[] = [];
+    for (let i = 0; i < 5; i++) {
+      const a = await this.askRaw(P.msg.TIME_SYNC, new Uint8Array());
+      if (a.status === 2) throw new ClockUnsupportedError("unknown-type");
+      if (a.status !== 0) throw new RadioError(P.msg.TIME_SYNC, a.status, a.rest);
+      if (a.t1 === undefined || a.t4 === undefined) throw new Error("The transport didn't report the measurement's T1/T4.");
+      got.push({ t1: a.t1, t4: a.t4, rest: a.rest });
+    }
+    const measuredAt = performance.now();
+    // T1/T4 stay performance.now() milliseconds; epoch arithmetic adds performance.timeOrigin in the core.
+    const m = measureTime(performance.timeOrigin, measuredAt, got);
+    this.lastClockMeasurement = m;
+    return m;
+  }
+
+  /**
+   * FR-4/§6.3: explicit manual setting for T6; never called on connect. With a valid radio clock the request is
+   * `Correction(-offset)` from `measurement` (or the latest measurement, measuring now when none is held); with an
+   * unset clock it is `Absolute(computer's epoch now + delay/2)`. The request goes once: no timeout resend, resync,
+   * baud fallback or BUSY retry.
+   */
+  setClock(measurement?: ClockMeasurement | null): Promise<TimeSetAnswer> {
+    return this.exclusive(async () => {
+      if ((this.caps & P.caps.TIME_SYNC) === 0) throw new ClockUnsupportedError("capability");
+      const m = measurement ?? this.lastClockMeasurement ?? (await this.measureRaw());
+      const nowEpoch = performance.timeOrigin + performance.now();
+      const payload = timeSetPayload(m.clock_valid, m.offset_ms, m.delay_ms, nowEpoch);
+      const a = await this.askOnceRaw(P.msg.TIME_SET, payload);
+      if (a.status === 2) throw new ClockUnsupportedError("unknown-type");
+      if (a.status !== 0) throw new RadioError(P.msg.TIME_SET, a.status, a.rest);
+      const ans = parseTimeSetAnswer(a.rest);
+      if (!ans) throw new Error("The radio's TIME_SET answer didn't parse.");
+      return ans;
+    });
   }
 
   /** The radio speaks this Console's protocol (decision 385); otherwise it is only good for an update. */
@@ -400,7 +522,7 @@ export class Link {
       this.unlockStrip.arm();
       const unlocked = await t.unlock!().catch(() => false);
       await sleep(400);
-      this.take(this.unlockStrip.disarm());
+      this.take(this.unlockStrip.disarm(), performance.now());
       for (let i = 0; i < 3; i++) {
         try {
           const { rest } = await this.askRaw(HELLO, this.helloAgain(), undefined, false);
@@ -1280,11 +1402,13 @@ function deleteRun(ops: PlanOp[], i: number): number {
 
 /** A write session stopped at an op: which, how many went before it, and the radio's reason. */
 export class WriteError extends Error {
-  constructor(
-    readonly op: PlanOp,
-    readonly done: number,
-    readonly reason: Error,
-  ) {
+  readonly op: PlanOp;
+  readonly done: number;
+  readonly reason: Error;
+  constructor(op: PlanOp, done: number, reason: Error) {
     super(`${op.what} ${op.number}: ${reason instanceof RadioError && reason.status === 10 ? "cancelled on the radio (BACK)" : reason.message}`);
+    this.op = op;
+    this.done = done;
+    this.reason = reason;
   }
 }

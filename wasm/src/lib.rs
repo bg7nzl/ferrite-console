@@ -2,8 +2,8 @@
 
 use ferrite_console_core::{
     airlines, answers, aprs, aprs_settings, arrange, channels, chirp, demo, ffw, firmware, ftxdecode, install, keys,
-    library, lists, liveview, log, migrate, plan, records, sats, session, settings, shape, signature, tianmap, timing, tmap, ui,
-    uid, wmm, zonecap,
+    library, lists, liveview, log, migrate, plan, records, sats, session, settings, shape, signature, tianmap, time, timing,
+    tmap, ui, uid, wmm, zonecap,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -148,7 +148,8 @@ pub fn protocol() -> String {
                  "REBOOT": msg::REBOOT, "KEY": msg::KEY, "CMD": msg::CMD, "MORE": msg::MORE, "UI": msg::UI, "READ_MANY": msg::READ_MANY, "WRITE_MANY": msg::WRITE_MANY, "USED": msg::USED,
                  "LOG_READ": msg::LOG_READ, "SUBSCRIBE": msg::SUBSCRIBE, "EVENT": msg::EVENT, "HEARD": msg::HEARD, "MSGS": msg::MSGS, "MSG_SEND": msg::MSG_SEND, "MSG_STOP": msg::MSG_STOP,
                  "MSG_DELETE": msg::MSG_DELETE, "MSG_READ": aprs::MSG_READ, "AUDIO": msg::AUDIO, "AUDIO_DATA": msg::AUDIO_DATA,
-                 "DATA_READ": msg::DATA_READ, "DATA_WRITE": msg::DATA_WRITE, "CLOCK": msg::CLOCK, "STATE": msg::STATE, "TUNE": msg::TUNE, "BEACON": msg::BEACON, "SSB_WRITE": msg::SSB_WRITE,
+                 "DATA_READ": msg::DATA_READ, "DATA_WRITE": msg::DATA_WRITE, "CLOCK": msg::CLOCK, "TIME_SYNC": msg::TIME_SYNC, "TIME_SET": msg::TIME_SET,
+                 "STATE": msg::STATE, "TUNE": msg::TUNE, "BEACON": msg::BEACON, "SSB_WRITE": msg::SSB_WRITE,
                  "MAP_INFO": msg::MAP_INFO, "MAP_WRITE": msg::MAP_WRITE },
         "data": { "READ": ferrite_console_core::link::data::READ, "CRC": ferrite_console_core::link::data::CRC,
                   "READ_MAX": ferrite_console_core::link::data::READ_MAX, "SECTOR": ferrite_console_core::link::data::SECTOR },
@@ -170,7 +171,10 @@ pub fn protocol() -> String {
                     "contacts": lists::CONTACT_MAX, "waypoints": lists::WAYPOINT_MAX, "sats": sats::MAX },
         "protocol": ferrite_console_core::link::PROTOCOL,
         "caps": { "LZ": ferrite_console_core::link::caps::LZ, "AUDIO": ferrite_console_core::link::caps::AUDIO, "LINE_CMDS": ferrite_console_core::link::caps::LINE_CMDS,
-                  "CHAN_UTF8": ferrite_console_core::names::CAP_CHAN_UTF8, "MAP": ferrite_console_core::link::caps::MAP },
+                  "CHAN_UTF8": ferrite_console_core::names::CAP_CHAN_UTF8, "MAP": ferrite_console_core::link::caps::MAP,
+                  "TIME_SYNC": ferrite_console_core::link::caps::TIME_SYNC },
+        "time": { "SYNC_ANS_LEN": time::SYNC_ANS_LEN, "SET_REQ_LEN": time::SET_REQ_LEN, "SET_ANS_LEN": time::SET_ANS_LEN,
+                  "ABSOLUTE": time::ABSOLUTE, "CORRECTION": time::CORRECTION, "MIN_MS": time::MIN_MS, "MAX_MS": time::MAX_MS },
         "name": { "rawMax": ferrite_console_core::names::NAME_RAW_MAX, "glyphsMax": ferrite_console_core::names::NAME_GLYPHS_MAX,
                   "chunk": ferrite_console_core::names::NAME_CHUNK,
                   "pool": { "start": ferrite_console_core::layout::NAME_POOL.start, "len": ferrite_console_core::layout::NAME_POOL.len() },
@@ -1758,6 +1762,54 @@ pub fn sats_sync_due(built: u32, same_set: bool, info: &str, now: u32) -> bool {
 #[wasm_bindgen]
 pub fn clock_of(rest: &[u8]) -> Option<String> {
     sats::clock_of(rest).map(|c| json(&c))
+}
+
+/// FR-2: `TIME_SYNC`'s 43-byte answer after the status as JSON (`time::SyncAnswerView`); u64 fields are decimal
+/// strings so JavaScript can parse them as BigInt.
+#[wasm_bindgen]
+pub fn parse_time_sync_answer(rest: &[u8]) -> Option<String> {
+    time::sync_answer_view(rest).map(|v| json(&v))
+}
+
+/// FR-4: `TIME_SET`'s 17-byte successful answer after the status as JSON (`time::SetAnswerView`).
+#[wasm_bindgen]
+pub fn parse_time_set_answer(rest: &[u8]) -> Option<String> {
+    time::set_answer_view(rest).map(|v| json(&v))
+}
+
+/// FR-5: `GpsLocked`'s 8-byte refusal payload as JSON `{gps_age_ms}` (a decimal string or null).
+#[wasm_bindgen]
+pub fn parse_time_locked_age(rest: &[u8]) -> Option<String> {
+    time::locked_age_view(rest).map(|v| json(&v))
+}
+
+/// FR-4/§6.3: encode a `TIME_SET` request (mode 0 absolute u64 ms or mode 1 signed i64 ms) through the shared codec.
+#[wasm_bindgen]
+pub fn time_set_encode(mode: u8, value: &str) -> Result<Vec<u8>, JsError> {
+    use ferrite_console_core::link::time::SetRequest;
+    let req = match mode {
+        time::ABSOLUTE => SetRequest::Absolute(value.parse::<u64>().map_err(|e| JsError::new(&e.to_string()))?),
+        time::CORRECTION => SetRequest::Correction(value.parse::<i64>().map_err(|e| JsError::new(&e.to_string()))?),
+        _ => return Err(JsError::new("TIME_SET mode must be 0 (absolute) or 1 (correction)")),
+    };
+    Ok(time::encode_set_request(req).to_vec())
+}
+
+/// FR-4: plan and encode the explicit manual `TIME_SET` request from a measurement (valid clock: Correction(-offset);
+/// unset: Absolute(now + delay/2)).
+#[wasm_bindgen]
+pub fn time_set_payload(clock_valid: bool, offset_ms: f64, delay_ms: f64, now_epoch_ms: f64) -> Result<Vec<u8>, JsError> {
+    let req = time::set_request(clock_valid, clock_valid.then_some(offset_ms), delay_ms, now_epoch_ms)
+        .map_err(|e| JsError::new(e))?;
+    Ok(time::encode_set_request(req).to_vec())
+}
+
+/// FR-2: compute a measurement from the Console's T1/T4 and the radio's `TIME_SYNC` answers (JSON `time::MeasureInput`;
+/// result JSON `time::Measurement`, choosing the smallest delay sample).
+#[wasm_bindgen]
+pub fn time_measure(input: &str) -> Result<String, JsError> {
+    let input: time::MeasureInput = serde_json::from_str(input).map_err(|e| JsError::new(&e.to_string()))?;
+    time::measure(&input).map(|m| json(&m)).map_err(|e| JsError::new(e))
 }
 
 /// SAT-18: the declination (WMM2025) on the ground at a place, at UTC seconds since 1970, in 0.1 degree east positive.

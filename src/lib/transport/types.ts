@@ -14,7 +14,10 @@ export interface Transport {
   onData: (bytes: Uint8Array) => void;
   /** The connection went away (cable pulled, Bluetooth dropped). */
   onClose: (why: string) => void;
-  write(bytes: Uint8Array): Promise<void>;
+  /** Writes bytes. `onLastByte` is called once at the last byte's handoff, after any queue wait or per-chunk
+   *  pacing, at the transport's real last-byte point (writer completion, last BLE piece delivered, invoke done):
+   *  the time there is T1 for FR-2's four-timestamp measurement. */
+  write(bytes: Uint8Array, onLastByte?: () => void): Promise<void>;
   close(): Promise<void>;
   /** The cable only: the port's rate now. */
   baud?: number;

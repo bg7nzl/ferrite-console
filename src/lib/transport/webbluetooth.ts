@@ -1,8 +1,8 @@
 // The radio's Bluetooth (the BT513 module) through Chrome's Web Bluetooth: service FFE0, characteristic FFE1 (write
 // without response, notify), 20-byte writes 25 ms apart (ferrite_link.py's BlePort; LINK-25). FF31, the module's
 // own control characteristic, takes one write only: the speed unlock (LINK-15.1, approved Oct 14, 2026).
-import { P } from "../core";
-import { sleep, type Transport } from "./types";
+import { P } from "../core.ts";
+import { sleep, type Transport } from "./types.ts";
 
 const SERVICE = 0xffe0;
 const DATA = 0xffe1;
@@ -38,11 +38,15 @@ export class WebBluetoothTransport implements Transport {
   private queue: Promise<void> = Promise.resolve();
   private closing = false;
 
-  private constructor(
-    private device: Device,
-    private ch: Characteristic,
-    private service: { getCharacteristic(c: number): Promise<Characteristic> },
-  ) {}
+  private device: Device;
+  private ch: Characteristic;
+  private service: { getCharacteristic(c: number): Promise<Characteristic> };
+
+  private constructor(device: Device, ch: Characteristic, service: { getCharacteristic(c: number): Promise<Characteristic> }) {
+    this.device = device;
+    this.ch = ch;
+    this.service = service;
+  }
 
   /**
    * LINK-15.1: the module's per-connection speed unlock, the only FF31 write: `3F 3F 3F 3F`, selector `02` (115200),
@@ -96,15 +100,21 @@ export class WebBluetoothTransport implements Transport {
     return t;
   }
 
-  /** Writes in 20-byte pieces, paced; whole writes never interleave. */
-  write(bytes: Uint8Array): Promise<void> {
+  /** Writes in 20-byte pieces, paced between pieces only; whole writes never interleave. `onLastByte` fires
+   *  once the last piece has been delivered, with no trailing pace sleep. */
+  write(bytes: Uint8Array, onLastByte?: () => void): Promise<void> {
     const { ble_chunk, ble_pace_ms } = P.timing;
     const run = async () => {
+      if (bytes.length === 0) {
+        onLastByte?.();
+        return;
+      }
       for (let i = 0; i < bytes.length; i += ble_chunk) {
         const part = bytes.slice(i, i + ble_chunk);
         if (this.ch.writeValueWithoutResponse) await this.ch.writeValueWithoutResponse(part);
         else await this.ch.writeValue(part);
-        await sleep(ble_pace_ms);
+        if (i + ble_chunk >= bytes.length) onLastByte?.();
+        else await sleep(ble_pace_ms);
       }
     };
     const r = this.queue.then(run, run);

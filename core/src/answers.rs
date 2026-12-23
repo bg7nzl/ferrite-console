@@ -6,7 +6,7 @@ use ferrite_core::link::{build, PROTOCOL};
 use serde::Serialize;
 
 /// The status byte's names, as `ferrite_link.py` prints them (index = `ferrite_core::link::Status`).
-pub const STATUS: [&str; 11] = [
+pub const STATUS: [&str; 12] = [
     "ok",
     "bad frame",
     "unknown type",
@@ -18,6 +18,7 @@ pub const STATUS: [&str; 11] = [
     "not found",
     "invalid",
     "cancelled",
+    "gps locked",
 ];
 
 /// A status byte (and, for `invalid`, the reason that follows it) as text.
@@ -375,6 +376,7 @@ mod tests {
         assert!(TextChunk::parse(&[1]).unwrap().working);
         assert!(!TextChunk::parse(&[0]).unwrap().more);
         assert_eq!(status_text(7, &[]), "busy");
+        assert_eq!(status_text(11, &[]), "gps locked");
         assert_eq!(status_text(9, b"no name"), "invalid: no name");
         assert_eq!(status_text(42, &[]), "status 42");
         assert_eq!(baud_payload(460_800), 460_800u32.to_le_bytes());

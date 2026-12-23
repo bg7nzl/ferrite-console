@@ -31,6 +31,7 @@
 //! - [`signature`]: release images' minisign signatures, checked with Ferrite's public key.
 //! - [`demo`]: a demo radio answering from memory, for trying Console without a radio.
 //! - [`timing`]: the reference client's time-outs and pacing, in one place.
+//! - [`time`]: FR-2/FR-4's precise clock measurement and explicit manual setting (shared `TIME_SYNC`/`TIME_SET`).
 //! - [`sats`]: satellite mode's satellites (LINK-63 – LINK-65): sats.json into records, the info record, SAT-21's rule.
 //! - [`wmm`]: the World Magnetic Model WMM2025, for the declination written with the satellites (SAT-18).
 //! - [`arrange`]: the channel table renumbered, a channel inserted, several moved together (console#55, #104).
@@ -80,6 +81,7 @@ pub mod settings;
 pub mod shape;
 pub mod signature;
 pub mod state;
+pub mod time;
 pub mod timing;
 pub mod tianmap;
 pub mod tmap;

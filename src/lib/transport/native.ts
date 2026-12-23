@@ -2,8 +2,8 @@
 // Serial or Web Bluetooth, so the shell (src-tauri/src) moves the bytes: the cable through the `serialport` crate,
 // Bluetooth through `btleplug` (FFE0/FFE1; FF31 only for the speed unlock, LINK-15.1, which the shell checks). The user picks a port or a radio in the app's own
 // picker (picker.svelte.ts); received bytes and the close reason come back on a Tauri channel.
-import { picker, type PickItem } from "../picker.svelte";
-import type { Transport, TransportKind } from "./types";
+import type { PickItem } from "../picker.svelte";
+import type { Transport, TransportKind } from "./types.ts";
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -51,8 +51,10 @@ export class NativeTransport implements Transport {
   private closing = false;
 
   private id = "";
+  readonly kind: TransportKind;
 
-  private constructor(readonly kind: TransportKind) {
+  private constructor(kind: TransportKind) {
+    this.kind = kind;
     this.slow = kind === "bluetooth";
     if (kind === "cable") {
       // LINK-11: the shell changes the port's rate in place.
@@ -80,6 +82,7 @@ export class NativeTransport implements Transport {
 
   static async open(kind: TransportKind): Promise<NativeTransport> {
     if (kind !== "cable" && kind !== "bluetooth") throw new Error(`No native transport for ${kind}.`);
+    const { picker } = await import("../picker.svelte");
     return NativeTransport.openId(kind, await picker.pick(kind, sources[kind]));
   }
 
@@ -109,10 +112,11 @@ export class NativeTransport implements Transport {
    *  could reach the port in either order (the serial-comms review, Nov 17, as Web Serial's queue for issue #33). */
   private queue: Promise<void> = Promise.resolve();
 
-  write(bytes: Uint8Array): Promise<void> {
+  write(bytes: Uint8Array, onLastByte?: () => void): Promise<void> {
     const run = async () => {
       const { invoke } = await api();
       await invoke("transport_write", { bytes: Array.from(bytes) });
+      onLastByte?.();
     };
     const r = this.queue.then(run, run);
     this.queue = r.catch(() => {});

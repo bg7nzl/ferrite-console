@@ -258,13 +258,15 @@ pub(crate) mod tests {
         for &b in &w[..n] {
             while !s.ready() {
                 now += 5;
-                s.poll(&mut app, &store, &dev, &LiveAll::default(), now, &mut out);
+                let tick = || u64::from(now) * ferrite_core::utc::TICKS_PER_MS;
+                s.poll(&mut app, &store, &dev, &LiveAll::default(), now, &tick, &mut out);
             }
-            s.feed(b, now);
+            s.feed(b, now, None);
         }
         for _ in 0..20 {
             now += 5;
-            s.poll(&mut app, &store, &dev, &LiveAll::default(), now, &mut out);
+            let tick = || u64::from(now) * ferrite_core::utc::TICKS_PER_MS;
+            s.poll(&mut app, &store, &dev, &LiveAll::default(), now, &tick, &mut out);
         }
         let k = out.0.iter().position(|&b| b == 0).unwrap();
         let f = link::parse(&mut out.0[..k]).unwrap();

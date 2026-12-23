@@ -378,7 +378,7 @@ impl RadioSide {
             while !self.link.ready() {
                 self.poll(&mut out);
             }
-            self.link.feed(b, self.now);
+            self.link.feed(b, self.now, None);
             if b == 0 {
                 self.poll(&mut out);
             }
@@ -401,7 +401,8 @@ impl RadioSide {
     fn poll(&mut self, out: &mut Out) {
         for _ in 0..8 {
             self.now = self.now.wrapping_add(5);
-            self.link.poll(&mut self.app, &self.store, &self.dev, &LiveAll::default(), self.now, out);
+            let tick = || u64::from(self.now) * ferrite_core::utc::TICKS_PER_MS;
+            self.link.poll(&mut self.app, &self.store, &self.dev, &LiveAll::default(), self.now, &tick, out);
             while let Some(w) = self.app.pop_write() {
                 self.store.apply(w);
             }

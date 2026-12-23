@@ -1,7 +1,7 @@
 // The desktop app's debug switch (src-tauri/src/debug.rs): started with FERRITE_DEBUG=1 or --debug, the shell logs
 // its commands to the terminal and a file; this sends the webview's side there too: uncaught errors, failed promises
 // and the connect steps. Off (and in the browser), every call here does nothing.
-import { isTauri } from "./transport/native";
+import { isTauri } from "./transport/native.ts";
 
 let on: Promise<boolean> | null = null;
 

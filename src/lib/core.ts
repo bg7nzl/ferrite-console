@@ -85,7 +85,7 @@ export type Timing = {
   hold_for_long_ms: number;
 };
 export type Protocol = {
-  msg: Record<"HELLO" | "INFO" | "AUTH" | "READ" | "WRITE" | "DELETE" | "BEGIN" | "END" | "SLOT" | "BAUD" | "REBOOT" | "KEY" | "CMD" | "MORE" | "UI" | "READ_MANY" | "WRITE_MANY" | "USED" | "LOG_READ" | "SUBSCRIBE" | "EVENT" | "HEARD" | "MSGS" | "MSG_SEND" | "MSG_STOP" | "MSG_DELETE" | "MSG_READ" | "AUDIO" | "AUDIO_DATA" | "DATA_READ" | "DATA_WRITE" | "CLOCK" | "STATE" | "TUNE" | "BEACON" | "SSB_WRITE" | "MAP_INFO" | "MAP_WRITE", number>;
+  msg: Record<"HELLO" | "INFO" | "AUTH" | "READ" | "WRITE" | "DELETE" | "BEGIN" | "END" | "SLOT" | "BAUD" | "REBOOT" | "KEY" | "CMD" | "MORE" | "UI" | "READ_MANY" | "WRITE_MANY" | "USED" | "LOG_READ" | "SUBSCRIBE" | "EVENT" | "HEARD" | "MSGS" | "MSG_SEND" | "MSG_STOP" | "MSG_DELETE" | "MSG_READ" | "AUDIO" | "AUDIO_DATA" | "DATA_READ" | "DATA_WRITE" | "CLOCK" | "TIME_SYNC" | "TIME_SET" | "STATE" | "TUNE" | "BEACON" | "SSB_WRITE" | "MAP_INFO" | "MAP_WRITE", number>;
   /** LINK-59: `DATA_READ`'s ops and its most bytes, and the erase unit. */
   data: { READ: number; CRC: number; READ_MAX: number; SECTOR: number };
   /** APRS map v2 §10: the tile map region, `MAP_WRITE`'s ops and `MAP_INFO`'s states and errors. */
@@ -110,7 +110,17 @@ export type Protocol = {
   /** The link protocol this Console speaks (decision 385: 1 until Ferrite 0.9; a radio on another is only updated). */
   protocol: number;
   /** LINK-35.2: HELLO's capability bits (only what differs by build or session). */
-  caps: Record<"LZ" | "AUDIO" | "LINE_CMDS" | "CHAN_UTF8" | "MAP", number>;
+  caps: Record<"LZ" | "AUDIO" | "LINE_CMDS" | "CHAN_UTF8" | "MAP" | "TIME_SYNC", number>;
+  /** FR-2/FR-4/§6: TIME_SYNC/TIME_SET's fixed lengths, modes and accepted manual target range. */
+  time: {
+    SYNC_ANS_LEN: number;
+    SET_REQ_LEN: number;
+    SET_ANS_LEN: number;
+    ABSOLUTE: number;
+    CORRECTION: number;
+    MIN_MS: number;
+    MAX_MS: number;
+  };
   /** CHANUTF: the channel-name limits the core and the radio share. */
   name: {
     rawMax: number;
@@ -422,6 +432,199 @@ export const satInfoRecord = (decl: number | null, stamp: number, written: numbe
 export const satInfoOf = (rec: Uint8Array): SatInfo | null => parsed(wasm.sat_info_of(rec));
 export const satsSyncDue = (built: number, sameSet: boolean, info: SatInfo | null, now: number): boolean => wasm.sats_sync_due(built, sameSet, js(info), now);
 export const clockOf = (rest: Uint8Array): RadioClock | null => parsed(wasm.clock_of(rest));
+
+// FR-2/FR-4/§6: precise clock measurement and explicit manual setting. Wire u64 fields cross as decimal strings
+// in JSON and are turned into BigInt here so ticks/epochs keep full precision; computed delays and offsets are
+// milliseconds (decade-scale signed offsets are well inside Number.MAX_SAFE_INTEGER).
+export type TimeSource = 0 | 1 | 2;
+export const TIME_SOURCE = { NONE: 0, GPS: 1, MANUAL: 2 } as const;
+export type TimeSyncAnswer = {
+  clock_valid: boolean;
+  /** 0 none, 1 GPS-owned, 2 manual/link setting. */
+  source: TimeSource;
+  protected: boolean;
+  /** Fresh GPS report age in ms, or null when none. */
+  gps_age_ms: bigint | null;
+  /** Radio monotonic ticks (2000 Hz, u64). */
+  t2_tick: bigint;
+  t3_tick: bigint;
+  /** Unified UTC at T2/T3 in ms (0 when clock_valid is false). */
+  utc_t2_ms: bigint;
+  utc_t3_ms: bigint;
+};
+export type TimeSetAnswer = {
+  utc_ms: bigint;
+  source: TimeSource;
+  gps_age_ms: bigint | null;
+};
+export type TimeSampleInput = {
+  /** performance.now() ms at the last request byte's handoff (T1). */
+  t1: number;
+  /** performance.now() ms in the onData callback that delivered the answer delimiter (T4). */
+  t4: number;
+  /** TIME_SYNC's answer after the status byte (43 bytes). */
+  rest: Uint8Array;
+};
+export type ClockSample = {
+  clock_valid: boolean;
+  source: TimeSource;
+  protected: boolean;
+  gps_age_ms: bigint | null;
+  t2_tick: bigint;
+  t3_tick: bigint;
+  utc_t2_ms: bigint;
+  utc_t3_ms: bigint;
+  /** T1 as epoch ms (performance.timeOrigin + performance.now()). */
+  t1_ms: number;
+  /** T4 as epoch ms (performance.timeOrigin + performance.now()). */
+  t4_ms: number;
+  delay_ms: number;
+  /** null when clock_valid is false. */
+  offset_ms: number | null;
+};
+export type ClockMeasurement = {
+  clock_valid: boolean;
+  source: TimeSource;
+  protected: boolean;
+  gps_age_ms: number | null;
+  offset_ms: number | null;
+  delay_ms: number;
+  /** Link measurement uncertainty, at least delay_ms / 2. */
+  uncertainty_ms: number;
+  /** When the measurement run finished, as epoch ms. */
+  measured_at_ms: number;
+  /** Index into samples of the smallest-delay sample. */
+  selected: number;
+  samples: ClockSample[];
+};
+export type TimeSetRequest = { mode: "absolute"; utc_ms: bigint | number } | { mode: "correction"; ms: bigint | number };
+
+const u64String = (s: string) => BigInt(s);
+const ageNumber = (s: string | null): number | null => {
+  if (s === null) return null;
+  const v = BigInt(s);
+  return v > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(v);
+};
+
+/** Decodes `TIME_SYNC`'s 43-byte answer after the status (shared ferrite layout), or null if malformed. */
+export const parseTimeSyncAnswer = (rest: Uint8Array): TimeSyncAnswer | null => {
+  const raw = wasm.parse_time_sync_answer(rest);
+  if (raw === undefined) return null;
+  const v = JSON.parse(raw) as {
+    clock_valid: boolean;
+    source: number;
+    protected: boolean;
+    gps_age_ms: string | null;
+    t2_tick: string;
+    t3_tick: string;
+    utc_t2_ms: string;
+    utc_t3_ms: string;
+  };
+  return {
+    clock_valid: v.clock_valid,
+    source: v.source as TimeSource,
+    protected: v.protected,
+    gps_age_ms: v.gps_age_ms === null ? null : u64String(v.gps_age_ms),
+    t2_tick: u64String(v.t2_tick),
+    t3_tick: u64String(v.t3_tick),
+    utc_t2_ms: u64String(v.utc_t2_ms),
+    utc_t3_ms: u64String(v.utc_t3_ms),
+  };
+};
+
+/** Decodes `TIME_SET`'s 17-byte success answer after the status (shared layout), or null if malformed. */
+export const parseTimeSetAnswer = (rest: Uint8Array): TimeSetAnswer | null => {
+  const raw = wasm.parse_time_set_answer(rest);
+  if (raw === undefined) return null;
+  const v = JSON.parse(raw) as { utc_ms: string; source: number; gps_age_ms: string | null };
+  return {
+    utc_ms: u64String(v.utc_ms),
+    source: v.source as TimeSource,
+    gps_age_ms: v.gps_age_ms === null ? null : u64String(v.gps_age_ms),
+  };
+};
+
+/** Decodes the `GpsLocked` refusal payload (8-byte `gps_age_ms`): undefined when malformed, null for none. */
+export const parseTimeLockedAge = (rest: Uint8Array): bigint | null | undefined => {
+  const raw = wasm.parse_time_locked_age(rest);
+  if (raw === undefined) return undefined;
+  const v = JSON.parse(raw) as { gps_age_ms: string | null };
+  return v.gps_age_ms === null ? null : u64String(v.gps_age_ms);
+};
+
+/** Encodes a `TIME_SET` request through the shared codec (9 bytes). */
+export const encodeTimeSetRequest = (req: TimeSetRequest): Uint8Array =>
+  wasm.time_set_encode(
+    req.mode === "absolute" ? P.time.ABSOLUTE : P.time.CORRECTION,
+    BigInt(req.mode === "absolute" ? req.utc_ms : req.ms).toString(),
+  );
+
+/** Plans and encodes the explicit manual `TIME_SET` request from a measurement (FR-4): valid clock ->
+ *  Correction(-offset); unset clock -> Absolute(computer's epoch now + delay/2). */
+export const timeSetPayload = (clockValid: boolean, offsetMs: number | null, delayMs: number, nowEpochMs: number): Uint8Array =>
+  wasm.time_set_payload(clockValid, offsetMs ?? Number.NaN, delayMs, nowEpochMs);
+
+/** Runs the four-timestamp arithmetic through the Rust core and returns the smallest-delay sample's result. */
+export const measureTime = (timeOrigin: number, measuredAt: number, samples: TimeSampleInput[]): ClockMeasurement => {
+  const raw = JSON.parse(
+    wasm.time_measure(
+      JSON.stringify({
+        time_origin: timeOrigin,
+        measured_at: measuredAt,
+        samples: samples.map((s) => ({ t1: s.t1, t4: s.t4, rest: [...s.rest] })),
+      }),
+    ),
+  ) as {
+    clock_valid: boolean;
+    source: number;
+    protected: boolean;
+    gps_age_ms: string | null;
+    offset_ms: number | null;
+    delay_ms: number;
+    uncertainty_ms: number;
+    measured_at_ms: number;
+    selected: number;
+    samples: {
+      clock_valid: boolean;
+      source: number;
+      protected: boolean;
+      gps_age_ms: string | null;
+      t2_tick: string;
+      t3_tick: string;
+      utc_t2_ms: string;
+      utc_t3_ms: string;
+      t1_ms: number;
+      t4_ms: number;
+      delay_ms: number;
+      offset_ms: number | null;
+    }[];
+  };
+  return {
+    clock_valid: raw.clock_valid,
+    source: raw.source as TimeSource,
+    protected: raw.protected,
+    gps_age_ms: ageNumber(raw.gps_age_ms),
+    offset_ms: raw.offset_ms,
+    delay_ms: raw.delay_ms,
+    uncertainty_ms: raw.uncertainty_ms,
+    measured_at_ms: raw.measured_at_ms,
+    selected: raw.selected,
+    samples: raw.samples.map((s) => ({
+      clock_valid: s.clock_valid,
+      source: s.source as TimeSource,
+      protected: s.protected,
+      gps_age_ms: s.gps_age_ms === null ? null : u64String(s.gps_age_ms),
+      t2_tick: u64String(s.t2_tick),
+      t3_tick: u64String(s.t3_tick),
+      utc_t2_ms: u64String(s.utc_t2_ms),
+      utc_t3_ms: u64String(s.utc_t3_ms),
+      t1_ms: s.t1_ms,
+      t4_ms: s.t4_ms,
+      delay_ms: s.delay_ms,
+      offset_ms: s.offset_ms,
+    })),
+  };
+};
 /** SAT-18: the WMM2025 declination at a place and time (UTC seconds), 0.1° east positive. */
 export const wmmDeclination = (lat: number, lon: number, unix: number): number => wasm.wmm_declination(lat, lon, unix);
 
