@@ -54,6 +54,7 @@
   import { contacts } from "./lib/contacts.svelte";
   import { activity } from "./lib/activity.svelte";
   import { route } from "./lib/route.svelte";
+  import { clock as radioClock } from "./lib/clock.svelte";
 
   // The sidebar: the jobs first, then More. A section with `tabs` covers several pages, shown as tabs above them
   // (Radio Settings, APRS, Decoders, Firmware); its link opens the first.
@@ -140,6 +141,11 @@
   $effect(() => {
     const link = radio.connectedLink;
     if (link && !migrate.needed && !migrate.running) untrack(() => void satellites.connected(link));
+  });
+  // FR-3: each new connection measures the radio's clock once (read-only); disconnecting stops the Clock block.
+  $effect(() => {
+    const link = radio.connectedLink;
+    untrack(() => radioClock.onConnection(link));
   });
   $effect(() => {
     if (!satellites.toast) return;

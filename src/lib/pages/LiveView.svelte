@@ -30,6 +30,7 @@
   import LibraryDialog from "../components/library/LibraryDialog.svelte";
   import { library } from "../library.svelte";
   import { clock, size } from "../wavrec";
+  import { clock as radioClock } from "../clock.svelte";
   import { recentTunes } from "../recentTunes.svelte";
   import { tuneDetail, tuneMhz } from "../tune";
 
@@ -51,6 +52,13 @@
     return () => clearTimeout(t);
   });
   const connected = $derived(radio.phase === "connected");
+  // FR-3/§7: the Radio Info popover is a native popover; its toggle event covers the button, Esc and light dismiss.
+  function radioInfoToggle(e: Event) {
+    const newState = (e as Event & { newState?: string }).newState;
+    const open = newState ? newState === "open" : !!(e.currentTarget as HTMLElement | null)?.matches(":popover-open");
+    radioClock.setVisible(open);
+  }
+  $effect(() => () => radioClock.setVisible(false));
   const asleep = $derived(connected && Number(radio.ui?.state?.dark) === 1);
   // LINK-13.4, decision 290: what Listen hears: a slot, the broadcast ("Broadcast · 101.1 · ROCK 101"), or HF mode.
   const hearing = $derived.by(() => {
@@ -332,7 +340,7 @@
   </div>
 
   <LibraryDialog />
-  <div id="radio-info" popover class="pop"><RadioInfo /></div>
+  <div id="radio-info" popover class="pop" ontoggle={radioInfoToggle}><RadioInfo /></div>
   <div id="recent-tunes" popover class="pop recent" aria-label="Recent tunes">
     <div class="rhead">Recent tunes</div>
     {#if library.error && library.mode === "tune" && !library.open}<p class="err">{library.error}</p>{/if}
