@@ -1,15 +1,27 @@
 // Shared steps: open Console with the bridge, connect, disconnect, read the Live View's state, step screenshots.
 // Specs take `test` from here: on the simulator each worker starts its own simulator and bridge (a worker fixture).
 import { test as base, expect, type Page, type TestInfo } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startBridge, type Bridges } from "./procs";
 
 export { expect };
 
+// SAT-21 asks data.ferritefw.dev for the satellite list when connecting. Give the shared page fixture the
+// satellites fixture so another spec's default page cannot write a live list into the worker's simulator. A
+// spec's own later page.route (satellites.spec's serveSats) takes precedence. Specs creating pages directly
+// with browser.newPage/newContext must install their own route before connecting; that coverage is not global.
+const SATS = readFileSync(new URL("./fixtures/satellites/sats.json", import.meta.url), "utf8");
+
 /** The worker's bridge: the run's (the radio's, or FERRITE_E2E_BRIDGE), else its own simulator's. */
 let workerBridges: Bridges | null = null;
-export const test = base.extend<{}, { bridge: string }>({
+export const test = base.extend<{ page: Page }, { bridge: string }>({
+  page: async ({ page }, use) => {
+    await page.route("https://data.ferritefw.dev/satellites/sats.json", (route) =>
+      route.fulfill({ body: SATS, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" } }),
+    );
+    await use(page);
+  },
   bridge: [
     async ({}, use) => {
       const given = process.env.FERRITE_E2E_BRIDGE;
