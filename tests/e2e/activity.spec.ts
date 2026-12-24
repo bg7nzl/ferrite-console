@@ -23,14 +23,13 @@ test("event log: the radio's records, newest first, by source, to CSV", async ({
   await shot(page, info, "activity-01-all");
 
   if (!onRadio()) {
-    // the simulator's sample log (ferrite-app's `sample.rs`): APRS, pager and SAME events
+    // the simulator's sample log (ferrite-app's `sample.rs`): APRS events
     const sources = new Set(rows.map((r) => r.source));
-    for (const s of ["APRS", "Pager", "SAME"]) expect(sources).toContain(s);
-    await page.getByLabel("Source").selectOption("Pager");
-    const pager = rows.filter((r) => r.source === "Pager").length;
-    await expect(events(page)).toHaveCount(pager);
-    await expect(events(page).first()).toContainText("capcode");
-    await shot(page, info, "activity-02-pager");
+    expect(sources).toContain("APRS");
+    await page.getByLabel("Source").selectOption("APRS");
+    const aprs = rows.filter((r) => r.source === "APRS").length;
+    await expect(events(page)).toHaveCount(aprs);
+    await shot(page, info, "activity-02-aprs");
     await page.getByLabel("Source").selectOption("all");
   }
 

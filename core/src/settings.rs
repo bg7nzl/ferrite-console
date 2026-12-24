@@ -1758,7 +1758,7 @@ mod tests {
         // itself goes on only on the radio (the link keeps the radio's KISS), so choosing it here is refused.
         let mode = item(&v, "0 5 3");
         assert_eq!(mode.value, "Off");
-        assert!(mode.choices.iter().any(|c| c == "Tracker") && mode.choices.iter().any(|c| c == "On") && mode.choices.iter().any(|c| c == "Pager"), "{:?}", mode.choices);
+        assert_eq!(mode.choices, ["Off", "Tracker", "On"], "KISS on is the radio's own, so it isn't offered here");
         let mut ports = item(&v, "0 5 8").choices.clone();
         ports.sort();
         assert_eq!(ports, ["Bluetooth", "Cable"]);

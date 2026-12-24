@@ -215,7 +215,7 @@ mod tests {
             all.extend(q.records);
         }
         assert_eq!(all.len(), p.held as usize);
-        assert!(all.iter().any(|r| r.source == "Pager" && r.detail.starts_with("capcode")));
+        assert!(all.iter().any(|r| r.source == "APRS" && r.text == "Net at 8 tonight?"));
         let c = csv(&all[..1], &["2026-10-20 12:00".into()]);
         assert!(c.starts_with("time,seq") && c.lines().count() == 2);
     }
