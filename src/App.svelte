@@ -38,8 +38,6 @@
   import Satellites from "./lib/pages/Satellites.svelte";
   import Pictures from "./lib/pages/Pictures.svelte";
   import TileMap from "./lib/pages/Map.svelte";
-  import Pager from "./lib/pages/Pager.svelte";
-  import PagerNames from "./lib/pages/PagerNames.svelte";
   import FtxLog from "./lib/pages/FtxLog.svelte";
   import FtxSettings from "./lib/pages/FtxSettings.svelte";
   import FtxDecode from "./lib/pages/FtxDecode.svelte";
@@ -57,7 +55,7 @@
   import { clock as radioClock } from "./lib/clock.svelte";
 
   // The sidebar: the jobs first, then More. A section with `tabs` covers several pages, shown as tabs above them
-  // (Radio Settings, APRS, Decoders, Firmware); its link opens the first.
+  // (Radio Settings, APRS, Firmware); its link opens the first.
   type Page = { id: string; name: string; soon?: string };
   type Section = { id: string; name: string; tabs?: Page[] };
   const sections: Section[] = [
@@ -83,15 +81,6 @@
         { id: "aprs-waypoints", name: "Waypoints" },
         { id: "aprs-contacts", name: "Contacts" },
         { id: "aprs-settings", name: "Settings" },
-      ],
-    },
-    // The radio's decoders, a tab each (ACARS, SAME and DSC to come).
-    {
-      id: "decoders",
-      name: "Decoders",
-      tabs: [
-        { id: "decoders-pager", name: "Pager" },
-        { id: "decoders-pager-names", name: "Pager names" },
       ],
     },
     { id: "satellites", name: "Satellites" },
@@ -179,7 +168,7 @@
   (window as unknown as { ferrite: unknown }).ferrite = { radio, channels, library, settings, firmware, install, aprs, aprsSettings, activity, contacts, lists, migrate, satellites, debugLines, devOpts };
   /** The sidebar's "N unwritten": the edits each section holds that aren't on the radio yet. */
   const unwritten = (id: string) =>
-    id === "channels" ? channels.pending : id === "settings" ? settings.dirty.size + lists.dtmf.pending : id === "aprs" ? lists.quick.pending + lists.waypoints.pending : id === "decoders" ? lists.pager.pending : id === "ftx" ? (ftxlog.pending ? 1 : 0) + (ftxcfg.pending ? 1 : 0) : 0;
+    id === "channels" ? channels.pending : id === "settings" ? settings.dirty.size + lists.dtmf.pending : id === "aprs" ? lists.quick.pending + lists.waypoints.pending : id === "ftx" ? (ftxlog.pending ? 1 : 0) + (ftxcfg.pending ? 1 : 0) : 0;
   if (DEV_TOOLS && params.has("demo")) {
     void radio.connect("demo").then(async () => {
       for (const k of (params.get("press") ?? "").split(",").filter(Boolean)) {
@@ -303,10 +292,6 @@
         <Satellites />
       {:else if page === "sstv"}
         <Pictures />
-      {:else if page === "decoders-pager"}
-        <Pager />
-      {:else if page === "decoders-pager-names"}
-        <PagerNames />
       {:else if page === "ftx-records"}
         <FtxLog />
       {:else if page === "ftx-decode"}

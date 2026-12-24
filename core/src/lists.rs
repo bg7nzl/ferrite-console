@@ -93,44 +93,6 @@ pub fn waypoint_from_record(rec: &[u8]) -> Option<Waypoint> {
     })
 }
 
-/// The pager names (DEC-24).
-pub const PAGER_COUNT: u16 = ferrite_app::pager::NAMES as u16;
-
-/// A pager name (DEC-24, LINK-75): a capcode and its name (1-12 characters).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PagerName {
-    pub capcode: u32,
-    pub name: String,
-}
-
-/// LINK-75: a pager name's record: the capcode (u32), then the name (12 bytes, 0-padded); None clears the place (an
-/// empty record). A name longer than 12 is sent as it is, for the radio to refuse.
-pub fn pager_record(n: Option<&PagerName>) -> Vec<u8> {
-    let Some(n) = n else { return Vec::new() };
-    let mut r = n.capcode.to_le_bytes().to_vec();
-    let b = n.name.as_bytes();
-    r.extend_from_slice(b);
-    r.resize(r.len().max(ferrite_core::link::PAGER_NAME_LEN), 0);
-    r
-}
-
-pub fn pager_from_record(rec: &[u8]) -> Option<PagerName> {
-    let cap = u32::from_le_bytes(rec.get(..4)?.try_into().ok()?);
-    let nm = rec.get(4..16)?;
-    let n = nm.iter().position(|&c| c == 0).unwrap_or(nm.len());
-    Some(PagerName { capcode: cap, name: String::from_utf8_lossy(&nm[..n]).into_owned() })
-}
-
-/// LINK-75: why the radio would refuse this pager name (DEC-24), or None. (A capcode named twice is the list's to
-/// find: the radio checks it against the names it holds.)
-pub fn check_pager(n: &PagerName) -> Option<String> {
-    if n.name.len() > ferrite_app::pager::NAME_MAX {
-        return Some("name: 1 to 12 printable characters".into());
-    }
-    let (s, rest) = crate::radioside::RadioSide::new().write_one(ferrite_core::link::what::PAGER_NAME, 0, &pager_record(Some(n)));
-    reason(s, &rest)
-}
-
 /// LINK-56: a DTMF memory's record: the symbols (a length, then the text), then the name; None clears the memory
 /// and its name (an empty record).
 pub fn dtmf_record(m: Option<&DtmfMemory>) -> Vec<u8> {
@@ -334,21 +296,6 @@ mod tests {
         assert_eq!(s, Status::Invalid as u8);
         assert!(String::from_utf8_lossy(&why).contains("name"));
         assert_eq!(waypoint_from_record(&waypoint_record(Some(&wp(3)))), Some(wp(3)));
-    }
-
-    /// LINK-75, DEC-24: a pager name written through ferrite's own session and read back; the radio's checks give
-    /// the reasons (capcode, name); an empty record clears it.
-    #[test]
-    fn link_75_pager_names_through_ferrites_link() {
-        let n = PagerName { capcode: 1_234_567, name: "Fire hall 3".into() };
-        assert_eq!(pager_record(Some(&n)).len(), 16);
-        assert_eq!(pager_from_record(&pager_record(Some(&n))), Some(n.clone()));
-        assert_eq!(check_pager(&n), None);
-        assert!(check_pager(&PagerName { capcode: 0, name: "x".into() }).unwrap().contains("capcode"));
-        assert!(check_pager(&PagerName { capcode: 2_097_152, name: "x".into() }).unwrap().contains("capcode"));
-        assert!(check_pager(&PagerName { capcode: 5, name: "".into() }).unwrap().contains("name"));
-        assert!(check_pager(&PagerName { capcode: 5, name: "Thirteen char".into() }).unwrap().contains("name"));
-        assert!(pager_record(None).is_empty());
     }
 
     /// LINK-56: a DTMF memory with its name written and read back (the symbols in capitals), cleared with an empty

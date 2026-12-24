@@ -10,9 +10,6 @@ import {
   dtmfFromRecord,
   dtmfRecord,
   P,
-  pagerCheck,
-  pagerFromRecord,
-  pagerRecord,
   quickCheck,
   quickFactory,
   quickFromRecord,
@@ -22,11 +19,10 @@ import {
   waypointRecord,
   waypointWrites,
   type DtmfMemory,
-  type PagerName,
   type QuickMessage,
   type Waypoint,
 } from "./core";
-import { dtmfJson, pagerJson, quickJson, readDtmf, readPager, readQuick, readWaypoints, WAYPOINTS_MAX, waypointsJson } from "./codeplug";
+import { dtmfJson, quickJson, readDtmf, readQuick, readWaypoints, WAYPOINTS_MAX, waypointsJson } from "./codeplug";
 import { partRadio, radio } from "./radio.svelte";
 import { prewrite, type Kept } from "./prewrite";
 
@@ -61,7 +57,7 @@ function memo<T>(check: (v: T) => string | undefined): (v: T) => string | undefi
   };
 }
 
-export type ListKey = "quick" | "waypoints" | "dtmf" | "pager";
+export type ListKey = "quick" | "waypoints" | "dtmf";
 
 abstract class ListEditor<T> {
   abstract readonly key: ListKey;
@@ -532,108 +528,6 @@ class DtmfMemories extends ListEditor<DtmfMemory | null> {
   }
 }
 
-/** The pager names (DEC-24, LINK-75): 16 places, each empty (null) or a capcode and its name. Shown in the
- *  capcode's place on the radio's pages (DEC-24.1); Named only (MENU 0 4 2 6) keeps only their pages. */
-class PagerNames extends ListEditor<PagerName | null> {
-  readonly key = "pager";
-  /** The place to show when the tab opens (Decoders › Pager's "Name it"). */
-  focus = $state<string | null>(null);
-  readonly noun = "pager names";
-  readonly end = 16;
-  what() {
-    return P.what.PAGER_NAME;
-  }
-  empty() {
-    return Array.from({ length: 16 }, () => null);
-  }
-  decode(m: Map<number, Uint8Array>) {
-    const out: (PagerName | null)[] = this.empty();
-    for (const [i, r] of m) if (i < 16) out[i] = pagerFromRecord(r);
-    return out;
-  }
-  problem = memo((n: PagerName) => pagerCheck(n));
-  /** The name given to `capcode` in the list being edited, if any. */
-  nameOf(capcode: number): string | undefined {
-    return this.items.find((n) => n?.capcode === capcode)?.name;
-  }
-  plan(base: (PagerName | null)[], want: (PagerName | null)[], checks: boolean): ListPlan {
-    const changes: ListChange[] = [];
-    const clears: Rec[] = [];
-    const sets: Rec[] = [];
-    const problems: string[] = [];
-    want.forEach((n, i) => {
-      const b = base[i] ?? null;
-      if (same(b, n)) return;
-      const label = `Name ${i + 1}`;
-      if (!b && n) changes.push({ kind: "added", label, name: n.name, fields: [{ field: "capcode", from: "", to: String(n.capcode) }] });
-      else if (b && !n) changes.push({ kind: "deleted", label, name: b.name, fields: [] });
-      else if (b && n) {
-        const fields: ListField[] = [];
-        if (b.capcode !== n.capcode) fields.push({ field: "capcode", from: String(b.capcode), to: String(n.capcode) });
-        if (b.name !== n.name) fields.push({ field: "name", from: b.name, to: n.name });
-        changes.push({ kind: "changed", label, name: n.name, fields });
-      }
-      if (!checks) return;
-      // LINK-75: a capcode is named once, so a changed place is cleared first and set after every clear (a
-      // capcode moved to another place goes through); the same erases as writing it over
-      if (b) clears.push({ index: i, record: pagerRecord(null) });
-      if (n) {
-        sets.push({ index: i, record: pagerRecord(n) });
-        const p = this.problem(n);
-        if (p) problems.push(`name ${i + 1}: ${p}`);
-      }
-    });
-    if (checks) {
-      const seen = new Map<number, number>();
-      want.forEach((n, i) => {
-        if (!n) return;
-        const j = seen.get(n.capcode);
-        if (j !== undefined) problems.push(`name ${i + 1}: capcode ${n.capcode} is named already (name ${j + 1})`);
-        else seen.set(n.capcode, i);
-      });
-    }
-    return { changes, writes: [...clears, ...sets], problems };
-  }
-  fileText(list: (PagerName | null)[], saved: string, r: Record<string, string>) {
-    return pagerJson(
-      list.flatMap((n, i) => (n ? [{ number: i + 1, capcode: n.capcode, name: n.name }] : [])),
-      saved,
-      r,
-    );
-  }
-  parseFile(text: string) {
-    const out: (PagerName | null)[] = this.empty();
-    for (const n of readPager(text).names) out[n.number - 1] = { capcode: n.capcode, name: n.name };
-    return out;
-  }
-  /** One place's capcode or name; an empty capcode and name clear it. */
-  edit(i: number, patch: Partial<PagerName>) {
-    const cur = this.items[i] ?? { capcode: 0, name: "" };
-    const n = { ...cur, ...patch };
-    const next = [...this.items];
-    next[i] = !n.capcode && !n.name ? null : n;
-    this.set(next);
-  }
-  clear(i: number) {
-    const next = [...this.items];
-    next[i] = null;
-    this.set(next);
-  }
-  /** A capcode heard (Decoders › Pager): its place if named, else the first free one with the capcode set (the
-   *  name to type); -1 when all 16 are taken. */
-  place(capcode: number): number {
-    const at = this.items.findIndex((n) => n?.capcode === capcode);
-    if (at >= 0) {
-      this.focus = String(at);
-      return at;
-    }
-    const free = this.items.findIndex((n) => !n);
-    if (free >= 0) this.edit(free, { capcode, name: "" });
-    this.focus = free >= 0 ? String(free) : null;
-    return free;
-  }
-}
-
 /** One IndexedDB record a list: the list being edited and what it was read as. */
 const kept = (() => {
   const open = () =>
@@ -665,17 +559,16 @@ const kept = (() => {
 export const quick = new QuickMessages();
 export const waypoints = new Waypoints();
 export const dtmf = new DtmfMemories();
-export const pager = new PagerNames();
-export const lists = { quick, waypoints, dtmf, pager };
+export const lists = { quick, waypoints, dtmf };
 
 if (typeof indexedDB !== "undefined" && typeof window !== "undefined") {
-  for (const l of [quick, waypoints, dtmf, pager]) {
+  for (const l of [quick, waypoints, dtmf]) {
     l.keep();
     void l.restore();
   }
   // A page closed with changes not written asks first.
   window.addEventListener("beforeunload", (e) => {
-    if (quick.pending + waypoints.pending + dtmf.pending + pager.pending) {
+    if (quick.pending + waypoints.pending + dtmf.pending) {
       e.preventDefault();
       e.returnValue = "";
     }

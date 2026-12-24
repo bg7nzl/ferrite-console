@@ -30,7 +30,6 @@ Start `npm run dev`, open http://localhost:1420 in Chrome. Close `term.py` and a
 4. Map: stations and the radio (green) on OpenStreetMap.
 5. Messages: conversations match the radio. Only with Dry TX on (MENU 0 8 9 2): send one to yourself, check the radio's toast and its state.
 6. APRS Settings: read, change Power, write (backup first). Check MENU 0 5 5 4. Open… the backup and write it back.
-7. Decoders › Pager: the pages match the radio's Pages list (MENU 0 4 2 1). Click a capcode: only its pages, as many as its count. Leave it open while a page comes in: it shows at the top without Refresh. Change Speed, write it, check MENU 0 4 2 5.
 
 ## Channels & Zones (cable). Keep every backup until done.
 

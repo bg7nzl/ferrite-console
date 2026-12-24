@@ -208,25 +208,6 @@ export function readWaypoints(text: string): WaypointsFile {
 }
 
 /** The DTMF memories part back, or why not (numbers 1-16, each once). */
-/** DEC-24: the pager names file (Decoders › Pager names): each place set, by number (1-16). */
-export const PAGER_FORMAT = "ferrite-console-pager-names";
-export type PagerEntry = { number: number; capcode: number; name: string };
-export type PagerFile = ListFile<typeof PAGER_FORMAT, "names", PagerEntry>;
-
-export function pagerJson(list: PagerEntry[], saved: string, radio: Record<string, string>): string {
-  const f: PagerFile = { format: PAGER_FORMAT, version: 1, saved, radio, names: list.map((n) => ({ number: n.number, capcode: n.capcode, name: n.name })) };
-  return JSON.stringify(f, null, 2);
-}
-
-/** The pager names file back, or why not. */
-export function readPager(text: string): PagerFile {
-  const f = listFile(text, PAGER_FORMAT, "pager names", "names") as PagerFile;
-  if (!f.names.every((n) => Number.isInteger(n?.number) && n.number >= 1 && n.number <= 16 && isNum(n?.capcode) && isStr(n?.name)))
-    throw new Error("its names aren't a list of {number (1-16), capcode, name}");
-  if (new Set(f.names.map((n) => n.number)).size !== f.names.length) throw new Error("a number is there twice");
-  return f;
-}
-
 export function readDtmf(text: string): DtmfFile {
   const f = listFile(text, DTMF_FORMAT, "DTMF memories", "memories") as DtmfFile;
   if (!f.memories.every((m) => Number.isInteger(m?.number) && m.number >= 1 && m.number <= 16 && isStr(m?.symbols) && isStr(m?.name)))

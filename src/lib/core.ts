@@ -106,7 +106,7 @@ export type Protocol = {
     ERR_CRC: number;
     ERR_ABORTED: number;
   };
-  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "PAGER_NAME" | "FTX_QSO" | "FT8_CFG" | "FTX_LOG" | "NAME_POOL" | "FONT_PACK" | "NAME_MARK", number>;
+  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "FTX_QSO" | "FT8_CFG" | "FTX_LOG" | "NAME_POOL" | "FONT_PACK" | "NAME_MARK", number>;
   /** The link protocol this Console speaks (decision 385: 1 until Ferrite 0.9; a radio on another is only updated). */
   protocol: number;
   /** LINK-35.2: HELLO's capability bits (only what differs by build or session). */
@@ -375,11 +375,6 @@ export const waypointWrites = (old: Waypoint[], want: Waypoint[]): { index: numb
 export const dtmfRecord = (m: DtmfMemory | null): Uint8Array => wasm.dtmf_record(js(m));
 export const dtmfFromRecord = (rec: Uint8Array): DtmfMemory | null => parsed(wasm.dtmf_from_record(rec));
 export const dtmfCheck = (m: DtmfMemory): string | undefined => wasm.dtmf_check(js(m)) ?? undefined;
-/** DEC-24, LINK-75: a pager name: a capcode and its name (1-12 characters). */
-export type PagerName = { capcode: number; name: string };
-export const pagerRecord = (n: PagerName | null): Uint8Array => wasm.pager_record(js(n));
-export const pagerFromRecord = (rec: Uint8Array): PagerName | null => parsed(wasm.pager_from_record(rec));
-export const pagerCheck = (n: PagerName): string | undefined => wasm.pager_check(js(n)) ?? undefined;
 // Satellite mode (LINK-63 – LINK-65, SAT-2, SAT-18, SAT-21): core/src/sats.rs and wmm.rs.
 
 /** A transponder as the lists show it: Hz; tones as text ("" none); kind Voice, APRS or Beacon. */

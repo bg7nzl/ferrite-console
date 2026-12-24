@@ -163,7 +163,7 @@ pub fn protocol() -> String {
                  "ERR_ABORTED": ferrite_console_core::link::map::ERR_ABORTED },
         "what": { "SETTINGS": what::SETTINGS, "CHANNEL": what::CHANNEL, "ZONE": what::ZONE, "PRESET": what::PRESET, "APRS": what::APRS, "POSITION": what::POSITION,
                   "QUICK": what::QUICK, "WAYPOINT": what::WAYPOINT, "DTMF": what::DTMF, "PRESET_SKIPS": what::PRESET_SKIPS,
-                  "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN, "PAGER_NAME": what::PAGER_NAME,
+                  "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN,
                   "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG, "FTX_LOG": what::FTX_LOG,
                   "NAME_POOL": ferrite_console_core::names::WHAT_NAME_POOL, "FONT_PACK": ferrite_console_core::names::WHAT_FONT_PACK,
                   "NAME_MARK": ferrite_console_core::names::WHAT_NAME_MARK },
@@ -440,26 +440,6 @@ pub fn dtmf_record(m: &str) -> Result<Vec<u8>, JsError> {
 #[wasm_bindgen]
 pub fn dtmf_from_record(rec: &[u8]) -> Option<String> {
     lists::dtmf_from_record(rec).map(|m| json(&m))
-}
-
-/// LINK-75: a `WRITE_MANY` record of `what` 17 for a pager name (`{capcode, name}`, JSON; `null` clears the place).
-#[wasm_bindgen]
-pub fn pager_record(n: &str) -> Result<Vec<u8>, JsError> {
-    let n: Option<lists::PagerName> = from_json(n, "pager name")?;
-    Ok(lists::pager_record(n.as_ref()))
-}
-
-/// LINK-75: a `READ_MANY` record of `what` 17 as `{capcode, name}` (JSON), or undefined.
-#[wasm_bindgen]
-pub fn pager_from_record(rec: &[u8]) -> Option<String> {
-    lists::pager_from_record(rec).map(|n| json(&n))
-}
-
-/// LINK-75: why the radio would refuse a pager name (`{capcode, name}`, JSON), or undefined.
-#[wasm_bindgen]
-pub fn pager_check(n: &str) -> Result<Option<String>, JsError> {
-    let n: lists::PagerName = from_json(n, "pager name")?;
-    Ok(lists::check_pager(&n))
 }
 
 /// TEXT-7: the factory quick messages (JSON list).

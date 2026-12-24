@@ -31,8 +31,6 @@ pub struct MemStore {
     pub waypoints: RefCell<Vec<Waypoint>>,
     /// The DTMF memories and their names (DTMF-12, LINK-56).
     pub dtmf: RefCell<[(Option<Dtmf>, Buf<10>); DTMF_MEMS as usize]>,
-    /// The pager names (DEC-24, LINK-75).
-    pub pager: RefCell<[Option<ferrite_app::pager::PagerName>; ferrite_app::pager::NAMES as usize]>,
     /// The event log, newest first, and how many were ever logged (the sequence numbers, LINK-42, LINK-57).
     pub events: RefCell<Vec<Event>>,
     pub logged: Cell<u32>,
@@ -158,9 +156,6 @@ impl Data for MemStore {
     fn dtmf_name(&self, i: u8) -> Buf<10> {
         self.dtmf.borrow().get(i as usize).map_or(Buf::new(), |m| m.1)
     }
-    fn pager_name(&self, i: u8) -> Option<ferrite_app::pager::PagerName> {
-        self.pager.borrow().get(i as usize).copied().flatten()
-    }
     fn events(&self) -> u16 {
         self.events.borrow().len() as u16
     }
@@ -262,7 +257,6 @@ impl Data for MemStore {
             }
             Op::Dtmf(i, m) => self.dtmf.borrow_mut().get_mut(i as usize).map(|x| *x = (m, if m.is_some() { x.1 } else { Buf::new() })).is_some(),
             Op::DtmfName(i, n) => self.dtmf.borrow_mut().get_mut(i as usize).map(|x| x.1 = n).is_some(),
-            Op::PagerName(i, n) => self.pager.borrow_mut().get_mut(i as usize).map(|x| *x = n).is_some(),
             Op::RenameZone(z, name) => self.zones.borrow_mut().get_mut(z as usize).map(|x| x.0 = name).is_some(),
             // CHAN-12: its channels go to no zone; the last zone goes away (as the sample store does it).
             Op::DeleteZone(z) => {
