@@ -105,7 +105,7 @@ mod tests {
             rail: Vec::new(),
             poi: vec![2, 0, 0, 0],
         };
-        pack(&[t], &PackOptions { fonts: None, generation, format: 2 }).unwrap().image
+        pack(&[t], &PackOptions { fonts: None, generation }).unwrap().image
     }
 
     #[test]

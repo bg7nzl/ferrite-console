@@ -1888,7 +1888,7 @@ impl MapImage {
         let fonts = NAME_FONTS
             .with(|f| f.borrow().clone())
             .ok_or_else(|| JsError::new("map: the name fonts are not loaded"))?;
-        let packed = tmap::pack(&self.tiles, &tmap::PackOptions { fonts: Some(fonts), generation, format: tmap::format::VERSION })
+        let packed = tmap::pack(&self.tiles, &tmap::PackOptions { fonts: Some(fonts), generation })
             .map_err(|e| JsError::new(&e))?;
         let plan = tmap::WritePlan::new(&packed.image, generation).map_err(|e| JsError::new(&e))?;
         self.manifest = json(&packed.manifest);

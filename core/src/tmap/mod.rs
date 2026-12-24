@@ -1,9 +1,9 @@
-//! TMAP map-image packer (versions 1 and 2): the Console side of the format in `docs/TMAP_FORMAT.md`.
+//! TMAP map-image packer (version 2): the Console side of the format in `docs/TMAP_FORMAT.md`.
 //!
 //! - [`format`]: header, tile directory constants and codecs.
 //! - [`layers`]: the five source layer decoders and their §5.1 checks.
 //! - [`anchors`]: the per-tile RN anchor table.
-//! - `blocks`: version 2's block-segmented roads, hyda and resa layers.
+//! - `blocks`: the block-segmented roads, hyda and resa layers.
 //! - [`pinyin`]: the toneless syllable table and POI initials.
 //! - [`glyphs`]: shaped 12 px label glyphs, RLE-encoded and deduplicated.
 //! - [`pack`]: turns source layer bytes into an image and its manifest.

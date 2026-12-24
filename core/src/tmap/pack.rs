@@ -1,6 +1,6 @@
 //! The TMAP packer (`TMAP_FORMAT.md` §5): bytes of five source layers in, one complete image and its manifest
-//! out. Version 2 (the default) stores roads, hyda and resa in blocks; version 1 keeps them verbatim. No
-//! filesystem, so it runs in the browser or native apps alike.
+//! out. Roads, hyda and resa are stored in blocks. No filesystem, so it runs in the browser or native apps
+//! alike.
 
 use crate::firmware::crc32;
 use crate::shape::{FontBook, Shaper};
@@ -8,7 +8,7 @@ use crate::tmap::anchors;
 use crate::tmap::blocks;
 use crate::tmap::format::{
     Header, Seg, Tile, ANCHORS, DIR_OFF, HEADER_LEN, HYDA, IMAGE_MAX, MAX_TILES, POI, RAIL, RESA, ROADS, SEGMENTS,
-    TEXT, TILE_LEN, VERSION, VERSION_MIN,
+    TEXT, TILE_LEN, VERSION,
 };
 use crate::tmap::glyphs::{GlyphData, GlyphTable, MAX_NAME_GLYPHS};
 use crate::tmap::layers::{self, CANONICAL_CLASSES, PRIORITY_ORDER};
@@ -29,13 +29,11 @@ pub struct TileInput {
     pub poi: Vec<u8>,
 }
 
-/// Packer options: the Console fonts, the writer's generation counter and the image format version
-/// (2 by default; 1 keeps the v1 verbatim layer segments).
+/// Packer options: the Console fonts and the writer's generation counter.
 #[derive(Clone, Debug)]
 pub struct PackOptions {
     pub fonts: Option<FontBook>,
     pub generation: u32,
-    pub format: u16,
 }
 
 /// The packed image bytes and the manifest describing them.
@@ -61,8 +59,8 @@ struct DecodedTile {
     skipped_rn: Vec<String>,
     initials: Vec<Vec<u8>>,
     fffd_names: Vec<String>,
-    block_layers: Option<BlockLayerBytes>,
-    blocks: Option<TileBlocks>,
+    block_layers: BlockLayerBytes,
+    blocks: TileBlocks,
 }
 
 struct RenderedName {
@@ -261,11 +259,11 @@ fn plan_layout(
     let mut tile_segs: Vec<[Seg; SEGMENTS]> = Vec::with_capacity(decoded.len());
     let mut off: u64 = DIR_OFF as u64 + decoded.len() as u64 * TILE_LEN as u64;
     for (ti, dt) in decoded.iter().enumerate() {
-        let bl = dt.block_layers.as_ref();
+        let bl = &dt.block_layers;
         let lens = [
-            bl.map_or(tiles[ti].roads.len(), |b| b.roads.len()),
-            bl.map_or(tiles[ti].hyda.len(), |b| b.hyda.len()),
-            bl.map_or(tiles[ti].resa.len(), |b| b.resa.len()),
+            bl.roads.len(),
+            bl.hyda.len(),
+            bl.resa.len(),
             tiles[ti].rail.len(),
             tiles[ti].poi.len(),
             dt.anchor_bytes.len(),
@@ -301,11 +299,8 @@ fn plan_layout(
     })
 }
 
-/// Packs a set of tiles into a TMAP image (version `opts.format`) and its manifest (`TMAP_FORMAT.md` §5).
+/// Packs a set of tiles into a TMAP image and its manifest (`TMAP_FORMAT.md` §5).
 pub fn pack(tiles: &[TileInput], opts: &PackOptions) -> Result<Packed, String> {
-    if !(VERSION_MIN..=VERSION).contains(&opts.format) {
-        return Err(format!("format {} is not {VERSION_MIN}..={VERSION}", opts.format));
-    }
     if tiles.len() > MAX_TILES as usize {
         return Err(format!("{} tiles, at most {MAX_TILES}", tiles.len()));
     }
@@ -364,39 +359,35 @@ pub fn pack(tiles: &[TileInput], opts: &PackOptions) -> Result<Packed, String> {
         let anchor_count = anchor_result.records.len();
         u16::try_from(anchor_count).map_err(|_| format!("tile {id}: too many anchors"))?;
         let mut anchor_records = anchor_result.records;
-        let mut block_layers: Option<BlockLayerBytes> = None;
-        let mut block_info: Option<TileBlocks> = None;
-        if opts.format == 2 {
-            let road_layout = layers::road_layout(&t.roads).map_err(|e| format!("tile {id}: {e}"))?;
-            let road_blocks = blocks::encode_roads(&bbox, &roads, &t.roads, &road_layout, "roads")
-                .map_err(|e| format!("tile {id}: {e}"))?;
-            let hyda_ranges = layers::polygon_ranges(&t.hyda).map_err(|e| format!("tile {id}: hyda: {e}"))?;
-            let hyda_blocks = blocks::encode_polygons(&bbox, &hyda, &t.hyda, &hyda_ranges, "hyda")
-                .map_err(|e| format!("tile {id}: {e}"))?;
-            let resa_ranges = layers::polygon_ranges(&t.resa).map_err(|e| format!("tile {id}: resa: {e}"))?;
-            let resa_blocks = blocks::encode_polygons(&bbox, &resa, &t.resa, &resa_ranges, "resa")
-                .map_err(|e| format!("tile {id}: {e}"))?;
-            for r in &mut anchor_records {
-                let old = r.rn_off.checked_sub(1).ok_or_else(|| format!("tile {id}: anchor RN offset is zero"))?;
-                r.rn_off = road_blocks
-                    .table_off
-                    .checked_add(old)
-                    .ok_or_else(|| format!("tile {id}: anchor RN offset overflows u32"))?;
-            }
-            block_info = Some(blocks::tile_blocks(
-                road_blocks.counts,
-                hyda_blocks.counts,
-                resa_blocks.counts,
-                road_blocks.index_bytes,
-                hyda_blocks.index_bytes,
-                resa_blocks.index_bytes,
-            ));
-            block_layers = Some(BlockLayerBytes {
-                roads: road_blocks.bytes,
-                hyda: hyda_blocks.bytes,
-                resa: resa_blocks.bytes,
-            });
+        let road_layout = layers::road_layout(&t.roads).map_err(|e| format!("tile {id}: {e}"))?;
+        let road_blocks = blocks::encode_roads(&bbox, &roads, &t.roads, &road_layout, "roads")
+            .map_err(|e| format!("tile {id}: {e}"))?;
+        let hyda_ranges = layers::polygon_ranges(&t.hyda).map_err(|e| format!("tile {id}: hyda: {e}"))?;
+        let hyda_blocks = blocks::encode_polygons(&bbox, &hyda, &t.hyda, &hyda_ranges, "hyda")
+            .map_err(|e| format!("tile {id}: {e}"))?;
+        let resa_ranges = layers::polygon_ranges(&t.resa).map_err(|e| format!("tile {id}: resa: {e}"))?;
+        let resa_blocks = blocks::encode_polygons(&bbox, &resa, &t.resa, &resa_ranges, "resa")
+            .map_err(|e| format!("tile {id}: {e}"))?;
+        for r in &mut anchor_records {
+            let old = r.rn_off.checked_sub(1).ok_or_else(|| format!("tile {id}: anchor RN offset is zero"))?;
+            r.rn_off = road_blocks
+                .table_off
+                .checked_add(old)
+                .ok_or_else(|| format!("tile {id}: anchor RN offset overflows u32"))?;
         }
+        let block_info = blocks::tile_blocks(
+            road_blocks.counts,
+            hyda_blocks.counts,
+            resa_blocks.counts,
+            road_blocks.index_bytes,
+            hyda_blocks.index_bytes,
+            resa_blocks.index_bytes,
+        );
+        let block_layers = BlockLayerBytes {
+            roads: road_blocks.bytes,
+            hyda: hyda_blocks.bytes,
+            resa: resa_blocks.bytes,
+        };
         let anchor_bytes = anchors::encode_records(&anchor_records);
         let initials = poi.names.iter().map(|n| pinyin::initials(&n.py)).collect();
         let fffd_names = poi.names.iter().filter(|n| n.zh.contains('\u{FFFD}')).map(|n| n.zh.clone()).collect();
@@ -495,11 +486,11 @@ pub fn pack(tiles: &[TileInput], opts: &PackOptions) -> Result<Packed, String> {
     };
     for (ti, dt) in decoded.iter().enumerate() {
         let mut segs = plan.tile_segs[ti];
-        let bl = dt.block_layers.as_ref();
+        let bl = &dt.block_layers;
         let srcs: [&[u8]; 5] = [
-            bl.map_or(&tiles[ti].roads[..], |b| &b.roads[..]),
-            bl.map_or(&tiles[ti].hyda[..], |b| &b.hyda[..]),
-            bl.map_or(&tiles[ti].resa[..], |b| &b.resa[..]),
+            &bl.roads[..],
+            &bl.hyda[..],
+            &bl.resa[..],
             &tiles[ti].rail[..],
             &tiles[ti].poi[..],
         ];
@@ -542,9 +533,7 @@ pub fn pack(tiles: &[TileInput], opts: &PackOptions) -> Result<Packed, String> {
         size.anchors += segs[ANCHORS].len;
         size.text += segs[TEXT].len;
         let blocks_info = dt.blocks;
-        if let Some(b) = blocks_info {
-            size.block_index += b.index_bytes;
-        }
+        size.block_index += blocks_info.index_bytes;
         let segments = TileSegments {
             roads: seg_info(segs[ROADS]),
             hyda: seg_info(segs[HYDA]),
@@ -563,7 +552,7 @@ pub fn pack(tiles: &[TileInput], opts: &PackOptions) -> Result<Packed, String> {
             skipped_rn: dt.skipped_rn.clone(),
             fffd_names: dt.fffd_names.clone(),
             segments,
-            blocks: blocks_info,
+            blocks: Some(blocks_info),
         });
     }
     if !plan.glyph_bytes.is_empty() {
@@ -578,7 +567,7 @@ pub fn pack(tiles: &[TileInput], opts: &PackOptions) -> Result<Packed, String> {
     let dir_at = DIR_OFF as usize;
     image[dir_at..dir_at + dir.len()].copy_from_slice(&dir);
     let header = Header {
-        version: opts.format,
+        version: VERSION,
         total_len: total,
         generation: opts.generation,
         ntiles: decoded.len() as u16,
@@ -604,7 +593,7 @@ pub fn pack(tiles: &[TileInput], opts: &PackOptions) -> Result<Packed, String> {
         })
         .collect();
     let manifest = Manifest {
-        version: opts.format,
+        version: VERSION,
         generation: opts.generation,
         total_len: total,
         image_crc32,
@@ -686,7 +675,7 @@ mod tests {
 
     #[test]
     fn an_empty_tile_list_is_a_valid_empty_image() {
-        let packed = pack(&[], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap();
+        let packed = pack(&[], &PackOptions { fonts: None, generation: 1 }).unwrap();
         assert_eq!(packed.image.len(), 4096);
         assert!(packed.image[64..].iter().all(|&b| b == 0xFF));
         assert_eq!(packed.manifest.total_len, 4096);
@@ -702,7 +691,7 @@ mod tests {
 
     #[test]
     fn a_tile_without_poi_packs_without_fonts_and_round_trips() {
-        let packed = pack(&[tile("t1", empty_poi())], &PackOptions { fonts: None, generation: 7, format: 2 }).unwrap();
+        let packed = pack(&[tile("t1", empty_poi())], &PackOptions { fonts: None, generation: 7 }).unwrap();
         assert!(packed.image.len() <= IMAGE_MAX as usize);
         assert_eq!(check(&packed.image).unwrap().tiles.len(), 1);
         assert_eq!(packed.manifest.glyphs.count, 0);
@@ -713,15 +702,15 @@ mod tests {
     fn ad_must_be_utf8_and_a_missing_glyph_refuses() {
         // No fonts: AD has a POI, so every class fails to be UTF-8 and AD is fatal.
         let t = tile("t1", poi(&["AD"], &[("三水", "Sanshui")], &[(0, 0, 10, 10)]));
-        let err = pack(std::slice::from_ref(&t), &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap_err();
+        let err = pack(std::slice::from_ref(&t), &PackOptions { fonts: None, generation: 1 }).unwrap_err();
         assert!(err.contains("AD"), "{err}");
         // With fonts, a character no font has (U+10FFFF) is a missing glyph, so AD fails too.
         let bad = tile("t1", poi(&["AD"], &[("三水\u{10FFFF}", "Sanshui")], &[(0, 0, 10, 10)]));
-        let err = pack(&[bad], &PackOptions { fonts: Some(fonts()), generation: 1, format: 2 }).unwrap_err();
+        let err = pack(&[bad], &PackOptions { fonts: Some(fonts()), generation: 1 }).unwrap_err();
         assert!(err.contains("AD"), "{err}");
         assert!(err.contains("missing glyph"), "{err}");
         // AD with real names is UTF-8.
-        let ok = pack(&[t], &PackOptions { fonts: Some(fonts()), generation: 1, format: 2 }).unwrap();
+        let ok = pack(&[t], &PackOptions { fonts: Some(fonts()), generation: 1 }).unwrap();
         assert_eq!(ok.manifest.class_modes[0].mode, 1);
         assert!(check(&ok.image).is_ok());
     }
@@ -733,7 +722,7 @@ mod tests {
             "t1",
             poi(&["AE"], &[("三水", "Sanshui"), ("坏\u{10FFFF}", "Huai")], &[(0, 0, 10, 10), (0, 1, 11, 11)]),
         );
-        let p = pack(&[t], &PackOptions { fonts: Some(fonts()), generation: 1, format: 2 }).unwrap();
+        let p = pack(&[t], &PackOptions { fonts: Some(fonts()), generation: 1 }).unwrap();
         let ae = p.manifest.class_modes.iter().find(|c| c.class == "AE").unwrap();
         assert_eq!((ae.mode, ae.utf8), (0, false));
         assert!(ae.reason.as_deref().unwrap().contains("missing glyph"), "{:?}", ae.reason);
@@ -744,7 +733,7 @@ mod tests {
     #[test]
     fn u_fffd_is_replaced_by_a_question_mark_and_flagged() {
         let t = tile("t1", poi(&["AE"], &[("卡子\u{FFFD}", "Kazi")], &[(0, 0, 10, 10)]));
-        let p = pack(&[t], &PackOptions { fonts: Some(fonts()), generation: 1, format: 2 }).unwrap();
+        let p = pack(&[t], &PackOptions { fonts: Some(fonts()), generation: 1 }).unwrap();
         let ae = p.manifest.class_modes.iter().find(|c| c.class == "AE").unwrap();
         assert_eq!(ae.mode, 1, "{:?}", ae.reason);
         assert_eq!(p.manifest.tiles[0].fffd_names, vec!["卡子\u{FFFD}".to_string()]);
@@ -762,9 +751,9 @@ mod tests {
         // non-ASCII RN is skipped by anchors, not refused; but bad layers, bbox and ids are refused.
         let mut t = tile("t1", empty_poi());
         t.roads = vec![2, 0];
-        assert!(pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap_err().contains("roads"));
+        assert!(pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err().contains("roads"));
         let t = tile("this-id-is-too-long", empty_poi());
-        assert!(pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).is_err());
+        assert!(pack(&[t], &PackOptions { fonts: None, generation: 1 }).is_err());
         let mut t = tile("t1", empty_poi());
         t.hyda = {
             let mut b = Vec::new();
@@ -776,9 +765,9 @@ mod tests {
             }
             b
         };
-        assert!(pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap_err().contains("65,535"));
+        assert!(pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err().contains("65,535"));
         let too_many: Vec<TileInput> = (0..65).map(|i| tile(&format!("t{i}"), empty_poi())).collect();
-        assert!(pack(&too_many, &PackOptions { fonts: None, generation: 1, format: 2 }).is_err());
+        assert!(pack(&too_many, &PackOptions { fonts: None, generation: 1 }).is_err());
     }
 
     #[test]
@@ -799,7 +788,7 @@ mod tests {
         }
         let mut t = tile("t1", empty_poi());
         t.roads = roads;
-        let err = pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap_err();
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
         assert!(err.contains("128") && err.contains("roads"), "{err}");
 
         let mut rail = Vec::new();
@@ -813,15 +802,15 @@ mod tests {
         }
         let mut t = tile("t1", empty_poi());
         t.rail = rail;
-        let err = pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap_err();
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
         assert!(err.contains("128") && err.contains("rail"), "{err}");
 
         let long = "a".repeat(64);
         let t = tile("t1", poi(&[], &[(&long, "A")], &[]));
-        let err = pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap_err();
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
         assert!(err.contains("64 or more") && err.contains("poi"), "{err}");
         let t = tile("t1", poi(&[], &[("三", &long)], &[]));
-        let err = pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap_err();
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
         assert!(err.contains("64 or more") && err.contains("poi"), "{err}");
     }
 
@@ -844,7 +833,7 @@ mod tests {
         assert!(resa.len() > IMAGE_MAX as usize);
         let mut t = tile("t1", empty_poi());
         t.resa = resa;
-        let err = pack(&[t], &PackOptions { fonts: None, generation: 1, format: 2 }).unwrap_err();
+        let err = pack(&[t], &PackOptions { fonts: None, generation: 1 }).unwrap_err();
         assert!(err.contains("over"), "{err}");
     }
 
@@ -929,7 +918,7 @@ mod tests {
         polygon_record(&mut resa, &[&[(600, 600), (600, 700), (700, 700), (700, 600)]]);
 
         let t = TileInput { id: "t1".into(), roads, hyda, resa, rail: Vec::new(), poi: empty_poi() };
-        let packed = pack(std::slice::from_ref(&t), &PackOptions { fonts: None, generation: 5, format: 2 }).unwrap();
+        let packed = pack(std::slice::from_ref(&t), &PackOptions { fonts: None, generation: 5 }).unwrap();
         let m = check(&packed.image).unwrap();
         assert_eq!(m.version, 2);
         assert_eq!(m.generation, 5);
@@ -977,7 +966,7 @@ mod tests {
         }
         let ids = ["f49c001004", "f49c002004", "f50c001001", "f50c002001"];
         let tiles: Vec<TileInput> = ids.iter().map(|id| read_real_tile(&dir, id)).collect();
-        let packed = pack(&tiles, &PackOptions { fonts: Some(fonts()), generation: 1, format: 2 }).expect("pack four tiles");
+        let packed = pack(&tiles, &PackOptions { fonts: Some(fonts()), generation: 1 }).expect("pack four tiles");
         assert_eq!(crate::tmap::format::le16(&packed.image, 4), 2);
         let m = check(&packed.image).expect("check accepts the packed image");
         assert_eq!(m.version, 2);

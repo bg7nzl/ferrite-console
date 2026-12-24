@@ -5,10 +5,8 @@ use crate::firmware::crc32;
 
 pub const MAGIC: [u8; 4] = *b"TMAP";
 pub const GLYPH_MAGIC: [u8; 4] = *b"TMGL";
-/// The format version the packer writes.
+/// The format version the packer writes, and the only one the packer and checker read.
 pub const VERSION: u16 = 2;
-/// The oldest format version the packer and checker still read.
-pub const VERSION_MIN: u16 = 1;
 pub const HEADER_LEN: u32 = 64;
 pub const DIR_OFF: u32 = 4096;
 pub const TILE_LEN: u32 = 128;
@@ -72,8 +70,8 @@ impl Header {
             return Err("header: no TMAP magic".into());
         }
         let version = le16(b, 4);
-        if !(VERSION_MIN..=VERSION).contains(&version) {
-            return Err(format!("header: version {version} is not {VERSION_MIN}..={VERSION}"));
+        if version != VERSION {
+            return Err(format!("header: version {version} is not {VERSION}"));
         }
         if le16(b, 6) != HEADER_LEN as u16 {
             return Err(format!("header: header_len {} is not 64", le16(b, 6)));
@@ -292,7 +290,7 @@ mod tests {
         h1.version = 1;
         let b1 = h1.encode();
         assert_eq!(&b1[4..6], &1u16.to_le_bytes());
-        assert_eq!(Header::decode(&b1).unwrap(), h1);
+        assert!(Header::decode(&b1).unwrap_err().contains("version"));
         let mut bad = bytes;
         bad[4] = 3;
         assert!(Header::decode(&bad).unwrap_err().contains("version"));

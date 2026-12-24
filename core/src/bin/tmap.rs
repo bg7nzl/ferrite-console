@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  tmap pack --fonts <dir> --out <image> --manifest <json> [--generation N] [--format 1|2] <tile-prefix>...\n  tmap check <image> [--manifest <json>]"
+        "usage:\n  tmap pack --fonts <dir> --out <image> --manifest <json> [--generation N] <tile-prefix>...\n  tmap check <image> [--manifest <json>]"
     );
     std::process::exit(2);
 }
@@ -54,7 +54,6 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
     let mut out: Option<PathBuf> = None;
     let mut manifest: Option<PathBuf> = None;
     let mut generation = 1u32;
-    let mut format = 2u16;
     let mut prefixes: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -78,14 +77,6 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
                     .ok_or("--generation needs a number")?
                     .parse()
                     .map_err(|_| "--generation is not a u32")?;
-            }
-            "--format" => {
-                i += 1;
-                format = match args.get(i).ok_or("--format needs 1 or 2")?.as_str() {
-                    "1" => 1,
-                    "2" => 2,
-                    other => return Err(format!("--format {other} is not 1 or 2")),
-                };
             }
             "-h" | "--help" => usage(),
             a if a.starts_with("--") => return Err(format!("unknown option {a}")),
@@ -117,7 +108,7 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
         };
         tiles.push(tile);
     }
-    let packed = pack(&tiles, &PackOptions { fonts: Some(fonts), generation, format })?;
+    let packed = pack(&tiles, &PackOptions { fonts: Some(fonts), generation })?;
     std::fs::write(&out, &packed.image).map_err(|e| format!("{}: {e}", out.display()))?;
     let json = serde_json::to_string_pretty(&packed.manifest).map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, json).map_err(|e| format!("{}: {e}", manifest_path.display()))?;

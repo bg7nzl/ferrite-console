@@ -1,5 +1,5 @@
 <script lang="ts">
-  // APRS tile map (APRS map v2 §10, docs/TMAP_FORMAT.md): pick tile layer files, pack them into a TMAP v1 image,
+  // APRS tile map (APRS map v2 §10, docs/TMAP_FORMAT.md): pick tile layer files, pack them into a TMAP v2 image,
   // write it to the radio's MAP region over the cable, then verify the read-back CRC.
   import { untrack } from "svelte";
   import { P } from "../core";

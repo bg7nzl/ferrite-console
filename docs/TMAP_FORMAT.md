@@ -39,7 +39,7 @@ map-write link family (plan §6), never as an `.ffw` part and never through `DAT
 | off | size | field | meaning |
 |---|---|---|---|
 | 0 | 4 | magic | `54 4D 41 50` (`"TMAP"`) |
-| 4 | 2 | version | `1` or `2`; the packer writes `2` |
+| 4 | 2 | version | `2` |
 | 6 | 2 | header_len | `64` |
 | 8 | 4 | total_len | bytes of the image, a multiple of 4, `4096 + ntiles×128 ≤ total_len ≤ 925,696` |
 | 12 | 4 | generation | the writer's counter; a new image uses a different value (Console: previous + 1, 1 for the first) |
@@ -120,9 +120,10 @@ for every tile and refuses to pack without (§5):
 - rail: chains of at least 2 points;
 - poi: points sorted by `(x, y)`; the name table is what the text table indexes.
 
-**Version 2** (what the packer writes). `rail`, `poi`, the anchor table, the text table and the glyph segment are
-exactly as in version 1. `roads`, `hyda` and `resa` are stored in **blocks**: the same records, in the same record
-encoding, grouped by where they are, so that a reader can skip what it cannot see.
+**Version 2** (what the packer writes). `rail` and `poi` are the source layers byte for byte, and the anchor
+table, the text table and the glyph segment are as §3.2 to §3.4 describe them. `roads`, `hyda` and `resa` are
+stored in **blocks**: the same records, in the same record encoding, grouped by where they are, so that a reader
+can skip what it cannot see.
 
 ```text
 u16 nbx          blocks across (x), at least 1
@@ -348,8 +349,7 @@ regrouped; their four roads version bytes are dropped. Version 1 of the same fou
 
 ## 7. Versioning
 
-`version` is the image format: 1 keeps the five layers verbatim, 2 stores roads, water and residential in blocks
-(§3.1). A reader reads both and refuses any other version (the empty state); a writer refuses to send an image
-whose version the radio does not read. A later version may only add segments that an old reader can skip by
-length; a change to the header, the directory, the anchor table, the text table, the glyph segment or a layer's
-layout is a new version.
+`version` is the image format: 2 stores roads, water and residential in blocks (§3.1). The packer writes 2 and
+the radio reads 2; a reader and a writer refuse any other version (the radio shows the empty state). A later
+version may only add segments that an old reader can skip by length; a change to the header, the directory, the
+anchor table, the text table, the glyph segment or a layer's layout is a new version.
