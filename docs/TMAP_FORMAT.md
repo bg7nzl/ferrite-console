@@ -267,7 +267,7 @@ whose `VALID` bit is clear: the radio shows the empty state. There is no double 
 
 **Entering the map** the radio checks, in this order, reading nothing but the header and the directory:
 
-1. magic, `version` 1 or 2, `header_len == 64`, `flags & 1`, `header_crc32`;
+1. magic, `version == 2`, `header_len == 64`, `flags & 1`, `header_crc32`;
 2. `ntiles ≤ 64`, `total_len` within the limits above, `dir_off == 4096`, `dir_len == ntiles × 128`, `dir_crc32`;
 3. every segment of every tile, and the glyph segment: `off % 4 == 0`, `off + len ≤ total_len`, and no two
    non-empty segments (header, directory, layers, anchors, text, glyphs) overlap. A segment of length 0 (an empty
