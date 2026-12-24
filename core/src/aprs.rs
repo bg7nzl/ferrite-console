@@ -246,8 +246,7 @@ pub(crate) mod tests {
     /// its status and the rest.
     pub(crate) fn ask_sample(ty: u8, payload: &[u8]) -> (u8, Vec<u8>) {
         let set = Box::leak(Box::new(Settings::DEFAULT));
-        let alert = Box::leak(Box::new(ferrite_app::screens::alert::AlertInfo::NONE));
-        let mut app = App::new(set, alert);
+        let mut app = App::new(set);
         let store = Sample::new();
         let mut s = RadioSession::new(true);
         let dev = Device { tx_built: true, ..Device::default() };

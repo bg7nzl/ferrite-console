@@ -595,8 +595,7 @@ mod tests {
     use super::*;
     use ferrite_app::chan::{Channel, ChannelStore, NO_ZONE};
     use ferrite_app::data::{AprsCfg, Contact, Data, Event, NoData, Op, Pos, Src, Station, Sym, Waypoint, WpSrc, ZoneCfg};
-    use ferrite_app::screens::alert::AlertInfo;
-    use ferrite_app::settings::Settings;
+        use ferrite_app::settings::Settings;
     use ferrite_app::slot::DEFAULT_CFG;
     use ferrite_app::App;
     use ferrite_store::io::Flash;
@@ -668,7 +667,7 @@ mod tests {
         // The parts a store writes itself, written by one (on layout 3's map) and moved to layout 2's places.
         let src = Store::mount(SimFlash::new(), NoData);
         let set = Box::leak(Box::new(Settings::DEFAULT));
-        let mut app = App::new(set, Box::leak(Box::new(AlertInfo::NONE)));
+        let mut app = App::new(set);
         app.settings_mut().set_callsign(b"VA7MIG");
         app.settings_mut().setup_done = true;
         assert!(src.save(&app));

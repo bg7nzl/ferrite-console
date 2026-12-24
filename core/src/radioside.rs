@@ -7,7 +7,6 @@ use ferrite_app::chan::{ChanWrite, Channel, ChannelStore, Name, ZoneId, MAX_CHAN
 use ferrite_app::data::{Data, Dtmf, Event, Op, Pos, RangePreset, Src, Waypoint, ZoneCfg, DTMF_MEMS};
 use ferrite_ui::text::Buf;
 use ferrite_app::link::Session;
-use ferrite_app::screens::alert::AlertInfo;
 use ferrite_app::settings::Settings;
 use ferrite_app::App;
 use ferrite_core::link::{self, MAX_WIRE};
@@ -348,11 +347,10 @@ impl Default for RadioSide {
 
 impl RadioSide {
     /// A radio with the default settings and an empty store. The App borrows its settings for ever, as on the
-    /// radio: each `RadioSide` leaks one settings record and one alert record (about a kilobyte).
+    /// radio: each `RadioSide` leaks one settings record (about a kilobyte).
     pub fn new() -> Self {
         let set = Box::leak(Box::new(Settings::DEFAULT));
-        let alert = Box::leak(Box::new(AlertInfo::NONE));
-        let mut app = App::new(set, alert);
+        let mut app = App::new(set);
         while app.pop_cmd().is_some() {}
         RadioSide {
             app,
