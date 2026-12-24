@@ -1721,7 +1721,6 @@ mod tests {
                 "Watch and scan",
                 "Channels",
                 "Tools",
-                "Decoders and alerts",
                 "APRS",
                 "GPS and time",
                 "Display, sound, power",
@@ -1772,12 +1771,6 @@ mod tests {
         }
         let lpm = set(&rec, "0 7 7 3", "30 %").unwrap();
         assert_eq!(settings_of(&lpm).lpm_below, 30);
-        // Typed: the pager frequency (0 4 2 3 since Pager mode: 0 4 2 2 is Decode, DEC-20).
-        assert_eq!(item(&v, "0 4 2 3").kind, Kind::Text);
-        assert_eq!(item(&v, "0 4 2 2").kind, Kind::Pick);
-        let mut speeds = item(&v, "0 4 2 5").choices.clone();
-        speeds.sort();
-        assert_eq!(speeds, ["1200", "2400"], "DEC-4: the chip modem's speeds");
         let call = item(&v, "0 8 6 1");
         assert_eq!((call.kind, call.value.as_str()), (Kind::Text, "N0CALL"));
         // Not here: Dry TX (this power-on, not a setting), APRS Settings' (its record's and MENU 0 5's
@@ -1785,7 +1778,7 @@ mod tests {
         for id in ["0 8 8 5", "0 5 5 1", "0 5 4", "0 5 6 4", "0 5 5 3"] {
             assert!(v.groups.iter().flat_map(|g| &g.items).all(|i| i.id != id), "{id}");
         }
-        let aprs = &v.groups[4];
+        let aprs = &v.groups[3];
         assert!(aprs.note.contains("APRS Settings") && aprs.note.contains("SSID"), "{}", aprs.note);
         assert!(aprs.note.contains("Telemetry") && aprs.note.contains("Mic-E"), "{}", aprs.note);
         // In neither record, changed with the terminal's `set` (Watch, Battery Save, the message sound).
@@ -1836,9 +1829,6 @@ mod tests {
         assert!(e.starts_with("Theme: one of ") && e.contains("Night red"), "{e}");
         assert!(set(&rec, "0 9 4", "Canada").unwrap_err().contains(RADIO_ONLY));
         assert!(set(&rec, "0 9 2 3", "Terminal").unwrap_err().contains(RADIO_ONLY));
-        let new = set(&rec, "0 4 2 3", "439.9875").unwrap();
-        assert_eq!(settings_of(&new).pocsag_freq, 43_998_750);
-        assert!(set(&rec, "0 4 2 3", "nonsense").is_err());
         let new = set(&rec, "0 8 6 1", "w1aw/7").unwrap();
         assert_eq!(settings_of(&new).callsign.as_bytes(), b"W1AW/7");
         assert!(set(&rec, "0 8 6 1", "W1AW-7").is_err());
@@ -1971,8 +1961,7 @@ mod tests {
     /// radio without Console support fails here.
     #[test]
     fn every_menu_setting_is_in_console() {
-        let mut s = changed_radio();
-        s.region = 1; // WX-3: weather alerts aren't greyed
+        let s = changed_radio();
         let mut radio = radio_with(s);
         let rec = read_over_link(&mut radio);
         let ex = read_extras(&mut radio);
@@ -2007,13 +1996,13 @@ mod tests {
         let missing: Vec<&String> = radio_list.keys().filter(|id| !console.contains_key(*id)).collect();
         assert!(missing.is_empty(), "menu settings Console doesn't show: {missing:?}");
         // Shown from the settings record, not in the dump (not in `SETTINGS`: their own editors on the radio): the
-        // weather location codes, the fixed positions (`set` takes them typed), the callsign, Extend TX, the PIN
+        // fixed positions (`set` takes them typed), the callsign, Extend TX, the PIN
         // lock's three and the region (LINK-5: read only here); auto reply's page (APRS-57: its own rows, MENU 0 5 9 9);
         // message retries (APRS-13.6: the Messages options' row).
         let extra: Vec<&String> = console.keys().filter(|id| !radio_list.contains_key(*id)).collect();
         assert_eq!(
             extra,
-            ["0 4 5 2", "0 5 5 5", "0 6 9", "0 8 6 1", "0 8 8 4", "0 9 3 1", "0 9 3 2", "0 9 3 3", "0 9 4", "reply.delay", "reply.text", "reply.to", "retries"],
+            ["0 5 5 5", "0 6 9", "0 8 6 1", "0 8 8 4", "0 9 3 1", "0 9 3 2", "0 9 3 3", "0 9 4", "reply.delay", "reply.text", "reply.to", "retries"],
             "rows Console shows that aren't in the radio's settings list"
         );
         // Editable in Console exactly when the radio takes a change over the link: another of its choices (or the
