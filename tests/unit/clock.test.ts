@@ -19,6 +19,7 @@ import {
   twiceOk,
 } from "../../src/lib/link.ts";
 import type { Transport } from "../../src/lib/transport/types.ts";
+import { DemoTransport } from "../../src/lib/transport/demo.ts";
 
 initSync({ module: readFileSync(new URL("../../src/core-wasm/core_bg.wasm", import.meta.url)) });
 await loadCore();
@@ -574,4 +575,116 @@ test("setClock: uses the latest measurement, or measures immediately when there 
       gps_age_ms: 100n,
     });
   });
+});
+
+test("no LZ: TIME_SYNC, TIME_SET and old CLOCK stay plain, no resync HELLO", async () => {
+  const origin = 1_700_000_000_000;
+  await withFakePerformance(origin, 0, async (clock) => {
+    const radio = new FakeRadio();
+    radio.clock = clock;
+    radio.handle = (f, n, env) => {
+      if (f.ty === P.msg.TIME_SYNC) {
+        env.advance(10);
+        return { status: 0, rest: answerFor(env, origin, 500, n) };
+      }
+      if (f.ty === P.msg.TIME_SET) return { status: 0, rest: setBytes(1_793_542_123_456n, 2, null) };
+      if (f.ty === P.msg.CLOCK) {
+        const b = new Uint8Array(5);
+        new DataView(b.buffer).setUint32(0, 1_793_700_000, true);
+        b[4] = 2;
+        return { status: 0, rest: b };
+      }
+      return { status: 0 };
+    };
+    const link = makeLink(radio, P.caps.TIME_SYNC); // no LZ capability
+    link.compress = true; // even when the transport would ask for compression
+    const m = await link.measureClock();
+    assert.equal(m.clock_valid, true);
+    const ans = await link.setClock(m);
+    assert.equal(ans.source, 2);
+    const old = await link.ask(P.msg.CLOCK, new Uint8Array([1, 2, 3, 4]));
+    assert.equal(old.status, 0);
+    assert.equal(old.rest.length, 5);
+    const types = radio.types();
+    assert.equal(types.filter((ty) => ty === P.msg.TIME_SYNC).length, 5);
+    assert.equal(types.filter((ty) => ty === P.msg.TIME_SET).length, 1);
+    assert.equal(types.filter((ty) => ty === P.msg.CLOCK).length, 1);
+    assert.ok(types.every((ty) => ty !== 0x7d && (ty & 0x7f) !== 0x7d), "no Z frames");
+    assert.ok(!types.includes(P.msg.HELLO), "no compression resync HELLO");
+  });
+});
+
+test("no LZ: TIME_SET and set CLOCK time out once, never retried or resynced", async () => {
+  const m: ClockMeasurement = {
+    clock_valid: true,
+    source: 1,
+    protected: false,
+    gps_age_ms: 100,
+    offset_ms: 10,
+    delay_ms: 20,
+    uncertainty_ms: 10,
+    measured_at_ms: 1,
+    selected: 0,
+    samples: [],
+  };
+  await withFastTimeouts(async () => {
+    const radio = new FakeRadio();
+    radio.baud = 230400;
+    radio.handle = (f) => {
+      assert.equal(f.ty, P.msg.TIME_SET);
+      return { drop: true };
+    };
+    const link = makeLink(radio, P.caps.TIME_SYNC); // no LZ capability
+    await assert.rejects(link.setClock(m), TimeoutError);
+    assert.deepEqual(radio.types(), [P.msg.TIME_SET], "one TIME_SET, no retry");
+    assert.equal(radio.writes.length, 1, "no 0x00 sync, HELLO resync or baud write");
+    assert.deepEqual(radio.setBaudCalls, []);
+  });
+  await withFastTimeouts(async () => {
+    const radio = new FakeRadio();
+    radio.handle = (f) => {
+      assert.equal(f.ty, P.msg.CLOCK);
+      return { drop: true };
+    };
+    const link = makeLink(radio, P.caps.TIME_SYNC); // no LZ capability
+    await assert.rejects(link.ask(P.msg.CLOCK, new Uint8Array([1, 2, 3, 4])), TimeoutError);
+    assert.deepEqual(radio.types(), [P.msg.CLOCK], "old CLOCK setting is not sent again");
+    assert.equal(radio.writes.length, 1, "no 0x00 sync or HELLO resync");
+  });
+});
+
+test("new firmware without cap LZ: Demo cap0 stays plain, ordinary read/write works, no compression handshake", async () => {
+  class SpyDemo extends DemoTransport {
+    written: Uint8Array[] = [];
+    async write(bytes: Uint8Array, onLastByte?: () => void) {
+      this.written.push(bytes.slice());
+      return super.write(bytes, onLastByte);
+    }
+  }
+  const t = new SpyDemo();
+  const link = new Link(t);
+  assert.equal(link.compress, true, "a demo transport (not the cable) starts with compression offered");
+  await link.open();
+  const h = await link.hello();
+  assert.equal(h.caps & P.caps.LZ, 0, "DEMO_CAPS / a no-LZ firmware grants no compression");
+  assert.equal(link.caps & P.caps.LZ, 0);
+
+  const rec = await link.readRecord(P.what.FT8_CFG, 0);
+  assert.ok(rec && rec.length > 0, "ordinary read");
+  await link.writeRecord(P.what.FT8_CFG, 0, rec);
+  const again = await link.readRecord(P.what.FT8_CFG, 0);
+  assert.deepEqual(again && [...again], [...rec], "ordinary write read back");
+
+  const frames: Frame[] = [];
+  for (const w of t.written) {
+    try {
+      frames.push(...decodeFrames(w));
+    } catch {
+      /* opening Ctrl-C / bare sync */
+    }
+  }
+  assert.equal(frames.filter((f) => f.ty === P.msg.HELLO).length, 1, "no compression resync HELLO after cap0");
+  assert.ok(frames.every((f) => f.ty !== 0x7d && (f.ty & 0x7f) !== 0x7d), "no coded Z request");
+  assert.ok(frames.some((f) => f.ty === P.msg.READ));
+  assert.ok(frames.some((f) => f.ty === P.msg.WRITE));
 });
