@@ -1470,6 +1470,33 @@ pub fn ft8_adif(qsos: &str) -> Result<String, JsError> {
     ferrite_console_core::ft8qso::adif(&q).map_err(|e| JsError::new(&e))
 }
 
+/// A link record of any known FTX record format as JSON `{"version":N,"record":{..}}`, or null.
+#[wasm_bindgen]
+pub fn ft8_record_any(rec: &[u8]) -> String {
+    json(&ferrite_console_core::ftx_records::decode_any(rec))
+}
+
+/// FTX records (JSON, as `ft8_record_any` gave them, in an array) as the backup JSON text.
+#[wasm_bindgen]
+pub fn ft8_backup(items: &str, radio: &str, saved: &str) -> Result<String, JsError> {
+    let i: Vec<ferrite_console_core::ftx_records::Item> = from_json(items, "items")?;
+    let r: ferrite_console_core::ftx_records::RadioInfo = from_json(radio, "radio")?;
+    ferrite_console_core::ftx_records::backup(&i, &r, saved).map_err(|e| JsError::new(&e))
+}
+
+/// A backup file as JSON `{"records":[Qso..],"stats":{"total":N,"restorable":N,"unmappable":N}}`, or why not.
+#[wasm_bindgen]
+pub fn ft8_restore(text: &str) -> Result<String, JsError> {
+    let (records, stats) =
+        ferrite_console_core::ftx_records::restore(text).map_err(|e| JsError::new(&e))?;
+    #[derive(serde::Serialize)]
+    struct Restored {
+        records: Vec<ferrite_console_core::ft8qso::Qso>,
+        stats: ferrite_console_core::ftx_records::RestoreStats,
+    }
+    Ok(json(&Restored { records, stats }))
+}
+
 /// FT8 internal settings as a `what::FT8_CFG` link record, or the reason it is invalid.
 #[wasm_bindgen]
 pub fn ft8_cfg_record(cfg: &str) -> Result<Vec<u8>, JsError> {
