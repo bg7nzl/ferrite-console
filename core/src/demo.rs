@@ -380,7 +380,7 @@ fn demo_lists(side: &mut RadioSide) {
     side.write_one(what::DTMF, 0, &dtmf_record(Some(&DtmfMemory { symbols: "*79#".into(), name: "Link on".into() })));
     side.write_one(what::DTMF, 1, &dtmf_record(Some(&DtmfMemory { symbols: "#79#".into(), name: "Link off".into() })));
     side.write_one(what::PRESET_SKIPS, 0, &preset_skips_record(&[14_439_000, 14_580_000]));
-    side.store.log("*79#");
+    side.store.log("Net at 8 tonight?");
 }
 
 pub fn demo_set() -> Set {

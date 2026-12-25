@@ -341,11 +341,11 @@ mod tests {
         let mut r = RadioSide::new();
         let (s, _) = r.ask(msg::SUBSCRIBE, &crate::aprs::subscribe_payload(ev::SUB_LOG, 0, false, false));
         assert_eq!(s, 0);
-        r.store.log("*79#");
+        r.store.log("Net at 8 tonight?");
         let evs = r.events();
         assert_eq!(evs.len(), 1, "{evs:?}");
         match crate::aprs::parse_event(&evs[0]) {
-            Some(crate::aprs::Event::Log { record }) => assert_eq!((record.source.as_str(), record.text.as_str(), record.seq), ("DTMF", "*79#", 0)),
+            Some(crate::aprs::Event::Log { record }) => assert_eq!((record.source.as_str(), record.text.as_str(), record.seq), ("APRS", "Net at 8 tonight?", 0)),
             e => panic!("{e:?}"),
         }
         assert!(r.events().is_empty(), "each once");
