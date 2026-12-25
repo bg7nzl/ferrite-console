@@ -33,8 +33,8 @@ pub struct Record {
     pub lon: Option<f64>,
     pub name: String,
     pub text: String,
-    /// DEC-4.5: 0 a whole record, [`ferrite_app::data::PART_LONG`] a long page's first record, 1 to 3 a later
-    /// part (not a row of its own; [`join`] appends its text to the first record).
+    /// DEC-4.5: 0 a whole record, [`ferrite_app::data::PART_LONG`] a split record's first record, 1 to 3 a later
+    /// part (not a row of its own).
     pub part: u8,
     /// The ID, x and y as words for its source ("capcode 1234567, 1200 baud"), empty when they say nothing.
     pub detail: String,
@@ -115,45 +115,13 @@ pub(crate) fn record(r: &mut Rd) -> Option<Record> {
     })
 }
 
-/// DEC-4.5: newest-first records, with a long page's later parts (1 to 3) appended to its first record
-/// (the same source and id) and dropped as rows of their own. A part whose first record is not in `records`
-/// stays, so a page that split the two does not lose it.
-pub fn join(records: Vec<Record>) -> Vec<Record> {
-    let mut tails: Vec<((String, u32), Vec<(u8, String)>)> = Vec::new();
-    let mut out = Vec::new();
-    for r in records {
-        if (1..=3).contains(&r.part) {
-            let key = (r.source.clone(), r.id);
-            if let Some((_, parts)) = tails.iter_mut().find(|(k, _)| *k == key) {
-                parts.push((r.part, r.text));
-            } else {
-                tails.push((key, vec![(r.part, r.text)]));
-            }
-            continue;
-        }
-        let mut r = r;
-        if r.part == ferrite_app::data::PART_LONG {
-            let key = (r.source.clone(), r.id);
-            if let Some(i) = tails.iter().position(|(k, _)| *k == key) {
-                let (_, mut parts) = tails.remove(i);
-                parts.sort_by_key(|p| p.0);
-                for (_, t) in parts {
-                    r.text.push_str(&t);
-                }
-            }
-            r.part = 0;
-        }
-        out.push(r);
-    }
-    out
-}
-
 pub fn parse_page(rest: &[u8]) -> Option<Page> {
     let mut r = Rd(rest);
     let next = r.u32()?;
     let held = r.u16()?;
     let n = r.u8()?;
     let records = (0..n).map(|_| record(&mut r)).collect::<Option<Vec<_>>>()?;
+    let records = records.into_iter().filter(|r| !(1..=3).contains(&r.part)).collect();
     Some(Page { next, held, records })
 }
 
@@ -269,10 +237,10 @@ mod tests {
         assert!(csv(&page.records, &["".into()]).lines().nth(1).unwrap().starts_with(",4,APRS"));
     }
 
-    /// DEC-4.5: a long page arrives newest-first as later parts then the first record. Joining appends the
-    /// parts' text onto that record and drops them as rows.
+    /// DEC-4.5: a split record arrives newest-first as later parts then the first record. Only the first
+    /// record is a row; the later parts are skipped, and their part numbers still decode.
     #[test]
-    fn a_long_page_joins() {
+    fn split_record_parts_are_not_rows() {
         fn rec(seq: u32, flags: u8, text: &str) -> Vec<u8> {
             let mut p = Vec::new();
             p.extend(seq.to_le_bytes());
@@ -295,11 +263,14 @@ mod tests {
         p.extend(rec(7, LOG_PART | 1 << LOG_PART_SHIFT, "BBBB"));
         p.extend(rec(6, LOG_LONG | LOG_UNREAD, "AAAA"));
         let page = parse_page(&p).unwrap();
-        assert_eq!(page.records.iter().map(|r| r.part).collect::<Vec<_>>(), vec![2, 1, ferrite_app::data::PART_LONG]);
-        let joined = join(page.records);
-        assert_eq!(joined.len(), 1);
-        assert_eq!(joined[0].text, "AAAABBBBCCCC");
-        assert!(joined[0].unread);
-        assert_eq!(joined[0].part, 0);
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(page.records[0].seq, 6);
+        assert_eq!(page.records[0].text, "AAAA");
+        assert!(page.records[0].unread);
+        assert_eq!(page.records[0].part, ferrite_app::data::PART_LONG);
+        let mut rd = Rd(&rec(7, LOG_PART | 1 << LOG_PART_SHIFT, "BBBB"));
+        assert_eq!(record(&mut rd).unwrap().part, 1);
+        let mut rd = Rd(&rec(8, LOG_PART | 2 << LOG_PART_SHIFT, "CCCC"));
+        assert_eq!(record(&mut rd).unwrap().part, 2);
     }
 }
