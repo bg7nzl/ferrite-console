@@ -987,30 +987,40 @@ export const parseLogPage = (rest: Uint8Array): { next: number; held: number; re
 };
 export const logCsv = (records: LogRecord[], times: string[]): string => wasm.log_csv(js(records), js(times));
 
-/** One FTX QSO as the page edits it. Times are Unix seconds, UTC. `freq` is the radio's 10 Hz units. */
+/** One FTX QSO as the page edits it. Times are Unix seconds, UTC. Frequencies and offsets are Hz. */
 export type FtxQso = {
   start: number;
   end: number;
   myCall: string;
   peerCall: string;
+  /** `0` = empty, `1..=6` = Tx1..Tx6. */
   stage: number;
-  doubtful: boolean;
+  /** `true` = confirmed/completed QSO. */
+  complete: boolean;
   rstSent: number | null;
   rstRcvd: number | null;
   myGrid: string;
   peerGrid: string;
-  freq: number;
-  txHz: number;
-  rxHz: number;
-  /** 0 FT8, 1 FT4. 2-14 stay as stored. 15 is unset and cannot be written back. */
-  mode: number;
+  /** Actual transmitted carrier, Hz (`0` = none). */
+  txFreqHz: number;
+  /** TX audio offset, Hz (`0` = none, else `100..=2600`). */
+  txOffsetHz: number;
+  /** Receiver carrier, Hz (`0` = none). */
+  rxCarrierHz: number;
+  /** Heard RX audio offset, Hz (`0` = none, else `100..=2600`). */
+  rxOffsetHz: number;
+  /** `0` FT8, `1` FT4. */
+  proto: number;
+  /** `0` terrestrial, `1` satellite. */
+  prop: number;
+  /** Stable 5-bit satellite sub-form value (`0` = ground or an unregistered satellite). */
+  submode: number;
 };
 export const ftxRecord = (q: FtxQso): Uint8Array => wasm.ft8_record(js(q));
 export const ftxFromRecord = (rec: Uint8Array): FtxQso | null => JSON.parse(wasm.ft8_from_record(rec));
 export const ftxCheck = (q: FtxQso): string => wasm.ft8_check(js(q));
-/** ADIF of the radio's order (newest first). `tps` are RS-44's transponders as the radio's satellite list holds them
- *  ([up, down] Hz each); null when it wasn't read (RS-44's standard pair is used then). */
-export const ftxAdif = (qsos: FtxQso[], tps: [number, number][] | null = null): string => wasm.ft8_adif(js(qsos), js(tps));
+/** ADIF of the radio's order (newest first). Protocol, propagation, satellite and frequencies come from each record. */
+export const ftxAdif = (qsos: FtxQso[]): string => wasm.ft8_adif(js(qsos));
 
 /** FTX internal settings (Hold-OK menu on the radio). */
 export type FtxCfg = {

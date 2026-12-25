@@ -4,7 +4,6 @@ import { ftxAdif, ftxCheck, ftxFromRecord, ftxRecord, P, type FtxQso } from "./c
 import { download } from "./channels.svelte";
 import { RadioError } from "./link";
 import { radio } from "./radio.svelte";
-import { satellites } from "./satellites.svelte";
 
 export type { FtxQso };
 
@@ -89,15 +88,18 @@ class FtxLog {
         myCall: radio.info?.callsign ?? "",
         peerCall: "",
         stage: 1,
-        doubtful: true,
+        complete: false,
         rstSent: null,
         rstRcvd: null,
         myGrid: "",
         peerGrid: "",
-        freq: 1_400_000 + 7_400,
-        txHz: 1500,
-        rxHz: 0,
-        mode: 0,
+        txFreqHz: 14_074_000,
+        txOffsetHz: 1500,
+        rxCarrierHz: 14_074_000,
+        rxOffsetHz: 0,
+        proto: 0,
+        prop: 0,
+        submode: 0,
       },
       ...this.rows,
     ];
@@ -113,20 +115,14 @@ class FtxLog {
 
   async exportAdi() {
     const rows = this.rows;
-    if (rows.some((q) => q.mode === 15)) {
-      this.error = "Set FT8 or FT4 on each unset record and write it back before exporting.";
-      return;
-    }
     if (this.pending) {
       this.error = "Write the records back before exporting.";
       return;
     }
     const who = (radio.info?.callsign || "radio").replace(/[^A-Za-z0-9-]/g, "");
     const day = new Date().toISOString().slice(0, 10);
-    // RS-44's pair from the radio's own satellite list (the standard pair when it can't be read).
-    const tps = await satellites.rs44Tps();
     try {
-      await download(`ferrite-${who}-${day}.adi`, ftxAdif(rows, tps), "application/adif");
+      await download(`ferrite-${who}-${day}.adi`, ftxAdif(rows), "application/adif");
     } catch (e) {
       this.error = (e as Error).message;
     }
@@ -135,13 +131,13 @@ class FtxLog {
 
 export const ftxlog = new FtxLog();
 
-export function mhzOf(freq: number): string {
-  return (freq / 100_000).toFixed(5);
+export function mhzOf(hz: number): string {
+  return (hz / 1_000_000).toFixed(6);
 }
 
 export function freqOf(mhz: string): number {
   const n = Number(mhz);
-  return Number.isFinite(n) ? Math.round(n * 100_000) : 0;
+  return Number.isFinite(n) ? Math.round(n * 1_000_000) : 0;
 }
 
 export function utcFields(unix: number): { date: string; time: string } {

@@ -1,7 +1,7 @@
 <script lang="ts">
   // FTX QSOs kept on the radio. Read copies the whole log; edits stay here until Write, which clears the radio's
-  // log and writes this list back, oldest first. Export ADI is this list, not a second read; RS-44's transponder pair
-  // comes from the radio's own satellite list.
+  // log and writes this list back, oldest first. Export ADI is this list, not a second read; ADIF uses each record's
+  // protocol, propagation, satellite and frequencies.
   import { radio } from "../radio.svelte";
   import { ftxlog, freqOf, mhzOf, unixOf, utcFields, type FtxQso } from "../ftxlog.svelte";
   import { ftxCheck, loadCore } from "../core";
@@ -12,14 +12,7 @@
   const connected = $derived(radio.phase === "connected");
   const row = $derived(ftxlog.rows[picked]);
   const problem = $derived(coreUp && row ? ftxCheck(row) : "");
-  const unset = $derived(ftxlog.rows.some((q) => q.mode === 15));
-  const exportWhy = $derived(
-    unset
-      ? "Set FT8 or FT4 on each unset record and write it back before exporting."
-      : ftxlog.pending
-        ? "Write the records back before exporting."
-        : "",
-  );
+  const exportWhy = $derived(ftxlog.pending ? "Write the records back before exporting." : "");
 
   function rst(v: string): number | null {
     const t = v.trim();
@@ -53,8 +46,8 @@
         <li>
           <button class="row" class:on={i === picked} onclick={() => (picked = i)}>
             <span class="mono">{q.peerCall || "(call)"}</span>
-            <span class="dim">{mhzOf(q.freq)}</span>
-            <span class="dim">{q.doubtful ? "unconfirmed" : "confirmed"}</span>
+            <span class="dim">{mhzOf(q.txFreqHz)}</span>
+            <span class="dim">{q.complete ? "confirmed" : "unconfirmed"}</span>
           </button>
         </li>
       {:else}
@@ -66,12 +59,7 @@
       <form class="form" onsubmit={(e) => e.preventDefault()}>
         {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
         <label><span>Mode</span>
-          <select class="mono" value={String(row.mode)} onchange={(e) => ftxlog.patch(picked, { mode: Number(e.currentTarget.value) })}>
-            {#if row.mode === 15}
-              <option value="15">Unknown</option>
-            {:else if row.mode > 1}
-              <option value={String(row.mode)}>{row.mode}</option>
-            {/if}
+          <select class="mono" value={String(row.proto)} onchange={(e) => ftxlog.patch(picked, { proto: Number(e.currentTarget.value) })}>
             <option value="0">FT8</option>
             <option value="1">FT4</option>
           </select>
@@ -90,20 +78,25 @@
             <input type="time" step="1" value={utcFields(row.end).time} onchange={(e) => setTime(row, "end", utcFields(row.end).date, e.currentTarget.value)} />
           </span>
         </label>
-        <label><span>MHz</span><input class="mono" value={mhzOf(row.freq)} onchange={(e) => ftxlog.patch(picked, { freq: freqOf(e.currentTarget.value) })} /></label>
+        <label><span>TX MHz</span><input class="mono" value={mhzOf(row.txFreqHz)} onchange={(e) => ftxlog.patch(picked, { txFreqHz: freqOf(e.currentTarget.value) })} /></label>
+        <label><span>RX MHz</span><input class="mono" value={mhzOf(row.rxCarrierHz)} onchange={(e) => ftxlog.patch(picked, { rxCarrierHz: freqOf(e.currentTarget.value) })} /></label>
+        <label><span>TX offset Hz</span><input class="mono" value={row.txOffsetHz} onchange={(e) => ftxlog.patch(picked, { txOffsetHz: Number(e.currentTarget.value) || 0 })} /></label>
+        <label><span>RX offset Hz</span><input class="mono" value={row.rxOffsetHz} onchange={(e) => ftxlog.patch(picked, { rxOffsetHz: Number(e.currentTarget.value) || 0 })} /></label>
+        <label><span>Propagation</span><span class="dim">{row.prop ? "Satellite" : "Terrestrial"}</span></label>
+        {#if row.prop}
+          <label><span>Satellite</span><span class="dim mono">{row.submode ? `SAT${row.submode}` : "(unregistered)"}</span></label>
+        {/if}
         <label><span>Their grid</span><input class="mono" maxlength="4" value={row.peerGrid} onchange={(e) => ftxlog.patch(picked, { peerGrid: e.currentTarget.value })} /></label>
         <label><span>My grid</span><input class="mono" maxlength="4" value={row.myGrid} onchange={(e) => ftxlog.patch(picked, { myGrid: e.currentTarget.value })} /></label>
         <label><span>RST sent</span><input class="mono" value={row.rstSent ?? ""} onchange={(e) => ftxlog.patch(picked, { rstSent: rst(e.currentTarget.value) })} /></label>
         <label><span>RST rcvd</span><input class="mono" value={row.rstRcvd ?? ""} onchange={(e) => ftxlog.patch(picked, { rstRcvd: rst(e.currentTarget.value) })} /></label>
         <label><span>Stage</span><input class="mono" value={row.stage} onchange={(e) => ftxlog.patch(picked, { stage: Number(e.currentTarget.value) || 0 })} /></label>
-        <label><span>TX Hz</span><input class="mono" value={row.txHz} onchange={(e) => ftxlog.patch(picked, { txHz: Number(e.currentTarget.value) || 0 })} /></label>
-        <label><span>RX Hz</span><input class="mono" value={row.rxHz} onchange={(e) => ftxlog.patch(picked, { rxHz: Number(e.currentTarget.value) || 0 })} /></label>
-        <label class="check"><input type="checkbox" checked={!row.doubtful} onchange={(e) => ftxlog.patch(picked, { doubtful: !e.currentTarget.checked })} /> Confirmed</label>
+        <label class="check"><input type="checkbox" checked={row.complete} onchange={(e) => ftxlog.patch(picked, { complete: e.currentTarget.checked })} /> Confirmed</label>
         <button class="btn danger" type="button" onclick={() => { ftxlog.remove(picked); picked = Math.max(0, picked - 1); }}>Delete</button>
       </form>
     {/if}
   </div>
-  <p class="dim foot">Write replaces the whole log on the radio. A record the radio saved and this list no longer has is deleted. An unset mode is 15. Choose FT8 or FT4 and write that back before Export ADI. An RS-44 QSO (FT4 on one of RS-44's downlink dials) exports as a satellite QSO: the uplink in FREQ and BAND, the downlink in FREQ_RX and BAND_RX.</p>
+  <p class="dim foot">Write replaces the whole log on the radio. A record the radio saved and this list no longer has is deleted. ADIF uses each record's protocol, propagation, satellite and frequencies.</p>
 </div>
 
 <style>
