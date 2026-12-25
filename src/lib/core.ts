@@ -1022,6 +1022,19 @@ export const ftxCheck = (q: FtxQso): string => wasm.ft8_check(js(q));
 /** ADIF of the radio's order (newest first). Protocol, propagation, satellite and frequencies come from each record. */
 export const ftxAdif = (qsos: FtxQso[]): string => wasm.ft8_adif(js(qsos));
 
+/** The radio a backup came from; a hint in the file, not validated on restore. */
+export type FtxBackupRadio = { callsign: string; firmware: string; model: string };
+/** What a backup file holds and what a restore will write and skip. */
+export type FtxRestoreStats = { total: number; restorable: number; unmappable: number };
+/** A backup file read back: the QSOs to write and their counts. */
+export type FtxRestoreResult = { records: FtxQso[]; stats: FtxRestoreStats };
+/** One link record of any known format (v1 53 bytes, v2 64) as an Item's JSON text, or "null". */
+export const ftxRecordAny = (rec: Uint8Array): string => wasm.ft8_record_any(rec);
+/** Backup JSON text of the items (each as `ftxRecordAny` gave it), the radio hint and the saved timestamp. */
+export const ftxBackup = (itemsJson: string, radio: FtxBackupRadio, saved: string): string => wasm.ft8_backup(itemsJson, js(radio), saved);
+/** A backup file to the QSOs it holds and their counts; throws with the reason when it is refused. */
+export const ftxRestore = (text: string): FtxRestoreResult => JSON.parse(wasm.ft8_restore(text));
+
 /** FTX internal settings (Hold-OK menu on the radio). */
 export type FtxCfg = {
   grid: string;
