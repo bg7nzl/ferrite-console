@@ -89,12 +89,13 @@ pub struct RadioInfo {
     pub model: String,
 }
 
-/// How many records a restore read and what it will write.
+/// How many records a restore read and what it will write, and where they came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoreStats {
     pub total: usize,
     pub restorable: usize,
     pub unmappable: usize,
+    pub sources: Sources,
 }
 
 type Decoder = fn(&[u8]) -> Option<BackupRecord>;
@@ -263,10 +264,11 @@ fn decode_v2(b: &[u8]) -> Option<BackupRecord> {
     })
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Sources {
-    v1: usize,
-    v2: usize,
+/// How many records in a backup came from each record format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sources {
+    pub v1: usize,
+    pub v2: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -344,19 +346,29 @@ fn qso_of(r: &BackupRecord, proto: u8) -> Qso {
 /// `crate::ft8qso::check`, and the hard bounds (`restorable > 0` and `restorable <= LOG_CAP`). Records with
 /// `proto: null` stay in the backup but are skipped here and counted in `unmappable`.
 pub fn restore(text: &str) -> Result<(Vec<Qso>, RestoreStats), String> {
+    // Check `format` / `version` before the full parse: a backup from a newer Console may not have the
+    // fields this one requires, and must be reported as a newer version rather than a missing field. A
+    // missing or mistyped header field is left for the full parse below to report.
+    let head: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| format!("not a Cementite Console FTX records backup: {e}"))?;
+    if let Some(obj) = head.as_object() {
+        if let Some(format) = obj.get("format").and_then(|v| v.as_str()) {
+            if format != BACKUP_FORMAT {
+                return Err(format!("not an FTX records backup (format {:?})", format));
+            }
+        }
+        if let Some(version) = obj.get("version").and_then(|v| v.as_u64()) {
+            // Old backup versions migrate here as they gain a schema; none exist yet.
+            if version > u64::from(BACKUP_VERSION) {
+                return Err(format!("backup version {version} is newer than this Console reads"));
+            }
+            if version < u64::from(BACKUP_VERSION) {
+                return Err(format!("backup version {version} is not supported"));
+            }
+        }
+    }
     let b: Backup = serde_json::from_str(text)
         .map_err(|e| format!("not a Cementite Console FTX records backup: {e}"))?;
-    if b.format != BACKUP_FORMAT {
-        return Err(format!("not an FTX records backup (format {:?})", b.format));
-    }
-    // Old backup versions migrate here as they gain a schema; none exist yet.
-    match b.version {
-        BACKUP_VERSION => {}
-        v if v > BACKUP_VERSION => {
-            return Err(format!("backup version {v} is newer than this Console reads"));
-        }
-        v => return Err(format!("backup version {v} is not supported")),
-    }
     if b.count != b.records.len() {
         return Err(format!("count {} does not match the {} records", b.count, b.records.len()));
     }
@@ -380,6 +392,11 @@ pub fn restore(text: &str) -> Result<(Vec<Qso>, RestoreStats), String> {
     }
     let mut qsos = Vec::with_capacity(b.records.len());
     for (i, r) in b.records.iter().enumerate() {
+        // Writing a record with end < start back to the radio would encode it as "no end time" and read
+        // back end = 0, so refuse it here (as the v1 decoder already does on the way in).
+        if r.end != 0 && r.end < r.start {
+            return Err(format!("record {}: end {} is before start {}", i + 1, r.end, r.start));
+        }
         let Some(proto) = r.proto else { continue };
         let q = qso_of(r, proto);
         if let Some(e) = crate::ft8qso::check(&q) {
@@ -393,7 +410,7 @@ pub fn restore(text: &str) -> Result<(Vec<Qso>, RestoreStats), String> {
     if qsos.len() > LOG_CAP {
         return Err(format!("{} records is more than the radio's log holds ({LOG_CAP})", qsos.len()));
     }
-    let stats = RestoreStats { total: b.records.len(), restorable: qsos.len(), unmappable };
+    let stats = RestoreStats { total: b.records.len(), restorable: qsos.len(), unmappable, sources: b.sources };
     Ok((qsos, stats))
 }
 
@@ -818,7 +835,10 @@ mod tests {
 
         // Restore matches the direct conversion, skips the unmappable record, and reports the counts.
         let (qsos, stats) = restore(&text).expect("our backup restores");
-        assert_eq!(stats, RestoreStats { total: 4, restorable: 3, unmappable: 1 });
+        assert_eq!(
+            stats,
+            RestoreStats { total: 4, restorable: 3, unmappable: 1, sources: Sources { v1: 3, v2: 1 } }
+        );
         let want: Vec<Qso> =
             items.iter().filter_map(|it| it.record.proto.map(|p| qso_of(&it.record, p))).collect();
         assert_eq!(qsos, want);
@@ -930,6 +950,84 @@ mod tests {
     }
 
     #[test]
+    fn restore_rejects_end_before_start_and_accepts_end_zero_or_at_or_after_start() {
+        let base = || -> Value { serde_json::from_str(&backup_text()).unwrap() };
+
+        // `ft8qso::check` accepts end < start, but writing it back would silently encode "no end time".
+        let mut v = base();
+        v["records"][2]["start"] = json!(100);
+        v["records"][2]["end"] = json!(50);
+        let rec: BackupRecord = serde_json::from_value(v["records"][2].clone()).unwrap();
+        let q = qso_of(&rec, rec.proto.unwrap());
+        assert_eq!(crate::ft8qso::check(&q), None);
+        let e = restore(&v.to_string()).unwrap_err();
+        assert!(e.contains("record 3") && e.contains("end 50 is before start 100"), "{e}");
+
+        // end == 0 (not finished), end == start and end > start still pass.
+        for (start, end) in [(100u32, 0u32), (100, 100), (100, 101)] {
+            let mut v = base();
+            v["records"][2]["start"] = json!(start);
+            v["records"][2]["end"] = json!(end);
+            let (qs, st) =
+                restore(&v.to_string()).unwrap_or_else(|e| panic!("start {start} end {end}: {e}"));
+            assert_eq!(qs.len(), 2);
+            assert_eq!(qs[1].start, start);
+            assert_eq!(qs[1].end, end);
+            assert_eq!(st.sources, Sources { v1: 2, v2: 1 });
+        }
+    }
+
+    #[test]
+    fn restore_checks_format_and_version_before_deserializing_records() {
+        let base = || -> Value { serde_json::from_str(&backup_text()).unwrap() };
+
+        // A newer version whose records lack a field this Console requires still reads as "newer".
+        let mut v = base();
+        v["version"] = json!(3);
+        v["records"][0].as_object_mut().unwrap().remove("txFreqHz");
+        let e = restore(&v.to_string()).unwrap_err();
+        assert!(e.contains("version 3") && e.contains("newer"), "{e}");
+        assert!(!e.contains("txFreqHz"), "{e}");
+
+        // A newer version with the same shape.
+        let mut v = base();
+        v["version"] = json!(3);
+        let e = restore(&v.to_string()).unwrap_err();
+        assert_eq!(e, "backup version 3 is newer than this Console reads");
+
+        // An older version: the migration slot says it is not supported.
+        let mut v = base();
+        v["version"] = json!(1);
+        let e = restore(&v.to_string()).unwrap_err();
+        assert_eq!(e, "backup version 1 is not supported");
+
+        // Wrong format keeps its message, even with a newer version.
+        let mut v = base();
+        v["format"] = json!("something-else");
+        v["version"] = json!(3);
+        let e = restore(&v.to_string()).unwrap_err();
+        assert_eq!(e, "not an FTX records backup (format \"something-else\")");
+
+        // A missing field with the current version is still reported by the full parse.
+        let mut v = base();
+        v["records"][0].as_object_mut().unwrap().remove("txFreqHz");
+        let e = restore(&v.to_string()).unwrap_err();
+        assert!(e.starts_with("not a Cementite Console FTX records backup: ") && e.contains("txFreqHz"), "{e}");
+
+        // Malformed JSON is the parse error.
+        let e = restore("{\"format\": ").unwrap_err();
+        assert!(e.starts_with("not a Cementite Console FTX records backup: "), "{e}");
+
+        // A valid v2 backup still restores, with the source counts.
+        let (qs, st) = restore(&backup_text()).unwrap();
+        assert_eq!(qs.len(), 2);
+        assert_eq!(
+            st,
+            RestoreStats { total: 3, restorable: 2, unmappable: 1, sources: Sources { v1: 2, v2: 1 } }
+        );
+    }
+
+    #[test]
     fn record_json_ignores_extra_keys_and_requires_non_option_fields() {
         let it = decode_any(&V1_GROUND).unwrap().record;
         let mut obj = serde_json::to_value(&it).unwrap();
@@ -1032,6 +1130,7 @@ mod tests {
                 Ok((qs, st)) => {
                     assert_eq!(st.total, st.restorable + st.unmappable);
                     assert_eq!(st.restorable, qs.len());
+                    assert_eq!(st.sources.v1 + st.sources.v2, st.total);
                     assert!(!qs.is_empty());
                     assert!(qs.iter().all(|q| crate::ft8qso::check(q).is_none()));
                 }
