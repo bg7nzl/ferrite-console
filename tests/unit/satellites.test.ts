@@ -50,6 +50,7 @@ test("SAT-9: the elements' age: amber past 7 days (3 for the ISS), red past 30",
   assert.equal(ageLevel(27607, d(7.5), now), 1);
   assert.equal(ageLevel(25544, d(3.5), now), 1, "the ISS");
   assert.equal(ageLevel(25544, d(3), now), 0);
+  assert.equal(ageLevel(2000025544, d(3.5), now), 1, "the ISS's SSTV record (SAT-14.1)");
   assert.equal(ageLevel(27607, d(31), now), 2);
   assert.equal(ageLevel(27607, now + 3600, now), 0, "an epoch ahead of the clock");
   assert.equal(ageDays(d(2.9), now), 2);

@@ -227,7 +227,7 @@
           {#each tps as t, k (k)}
             <tr>
               <td
-                ><select bind:value={t.mode} aria-label="Mode {k + 1}"><option value="FM">FM</option><option value="APRS">APRS</option></select></td
+                ><select bind:value={t.mode} aria-label="Mode {k + 1}"><option value="FM">FM</option><option value="APRS">APRS</option><option value="SSTV">SSTV</option></select></td
               >
               <td><input type="text" inputmode="decimal" bind:value={t.down} aria-label="Downlink {k + 1}" placeholder="436.795" /></td>
               <td><input type="text" inputmode="decimal" bind:value={t.up} aria-label="Uplink {k + 1}" placeholder="none: receive only" /></td>

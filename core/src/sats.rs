@@ -26,6 +26,24 @@ pub const MAX: usize = ferrite_core::link::SATS_MAX as usize;
 pub const SYNC_GAP_S: u32 = 86_400;
 /// The ISS's catalogue number (its elements age faster: SAT-9).
 pub const ISS: u32 = 25_544;
+/// The data file's second ISS record, its SSTV downlinks (SAT-14.1): 2,000,000,000 plus the NORAD number, as the
+/// file gives such a record an id of its own (Alex, Dec 20, 2026: a second ISS record for SSTV, ferrite#623). Its
+/// elements are the ISS's and age as fast (SAT-9).
+pub const ISS_SSTV: u32 = 2_000_025_544;
+
+/// SAT-14.1: a receive-only FM transmitter whose description starts with "SSTV" ("SSTV Robot36, occasional", "SSTV
+/// downlink, during ARISS SSTV events": how the data file writes every SSTV downlink) carries SSTV.
+fn sstv(t: &Transponder, desc: &str) -> bool {
+    t.kind == Kind::Beacon && desc.trim_start().get(..4).is_some_and(|p| p.eq_ignore_ascii_case("SSTV"))
+}
+
+/// SAT-14.1: the record's SSTV bits (transponder k at [`Sat::SSTV0`] << k) from the transponders and descriptions.
+fn sstv_flags(tps: &[Transponder], descs: &[String]) -> u8 {
+    tps.iter().zip(descs).enumerate().filter(|(_, (t, d))| sstv(t, d)).fold(0, |f, (k, _)| f | Sat::SSTV0 << k)
+}
+
+/// The SSTV bits of a record's flags byte (SAT-14.1), the rest being the starting choices a refresh keeps.
+const SSTV_BITS: u8 = ((1u8 << TPS) - 1) * Sat::SSTV0;
 
 /// `sats.json` as published.
 #[derive(Clone, Debug, Deserialize)]
@@ -263,8 +281,9 @@ fn tp_row(t: &Transponder, desc: String) -> TpRow {
     }
 }
 
-/// One file entry as the radio's satellite (flags 0: Doppler both sides, full duplex, SAT-8, SAT-11), with the
-/// transmitters it couldn't use counted; None when nothing is workable or the elements don't read.
+/// One file entry as the radio's satellite (Doppler both sides, full duplex, SAT-8, SAT-11; the SSTV bits of its
+/// SSTV downlinks, SAT-14.1), with the transmitters it couldn't use counted; None when nothing is workable or the
+/// elements don't read.
 pub fn sat_of(e: &Entry) -> Option<(Sat, Vec<String>, usize)> {
     let el = elements(&e.elements)?;
     let mut tps = [Transponder::default(); TPS];
@@ -283,7 +302,8 @@ pub fn sat_of(e: &Entry) -> Option<(Sat, Vec<String>, usize)> {
     if ntp == 0 {
         return None;
     }
-    let sat = Sat { id: e.id, name: radio_name(e), status: status(&e.status), el, tps, ntp: ntp as u8, flags: 0 };
+    let flags = sstv_flags(&tps[..ntp], &descs);
+    let sat = Sat { id: e.id, name: radio_name(e), status: status(&e.status), el, tps, ntp: ntp as u8, flags };
     Some((sat, descs, e.transmitters.len() - ntp))
 }
 
@@ -337,8 +357,9 @@ pub fn held(rec: &[u8]) -> Option<Row> {
 }
 
 /// SAT-21's rewrite: the satellites the radio holds (its records, in its order), each again from the file by NORAD
-/// number with fresh elements and transponders, its starting flags kept; one the file no longer has (or can't be
-/// worked any more) goes back as it was. Records that don't read are left out.
+/// number with fresh elements and transponders, its starting flags kept (the SSTV bits are the file's, SAT-14.1: they
+/// follow the transponders); one the file no longer has (or can't be worked any more) goes back as it was. Records
+/// that don't read are left out.
 pub fn refresh(json: &str, held: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
     let f: File = serde_json::from_str(json).map_err(|e| format!("The satellite file didn't read: {e}"))?;
     let mut out = Vec::new();
@@ -347,7 +368,7 @@ pub fn refresh(json: &str, held: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
         let fresh = f.satellites.iter().find(|e| e.id == old.id).and_then(sat_of);
         out.push(match fresh {
             Some((mut s, _, _)) => {
-                s.flags = old.flags;
+                s.flags = old.flags & !SSTV_BITS | s.flags & SSTV_BITS;
                 wire::encode(&s).to_vec()
             }
             None => rec.to_vec(),
@@ -367,7 +388,7 @@ pub struct CustomIn {
     pub tps: Vec<CustomTp>,
 }
 
-/// One transmitter of a custom satellite: "FM" or "APRS", the downlink, the uplink ("" receive only), the tone.
+/// One transmitter of a custom satellite: "FM", "APRS" or "SSTV" (receive only, SAT-14.1), the downlink, the uplink ("" receive only), the tone.
 #[derive(Clone, Debug, Deserialize)]
 pub struct CustomTp {
     #[serde(default)]
@@ -511,6 +532,9 @@ fn custom_tp(k: usize, t: &CustomTp) -> Result<Transponder, String> {
     }
     let down = freq("downlink", &t.down)?;
     let up = if t.up.trim().is_empty() { None } else { Some(freq("uplink", &t.up)?) };
+    if t.mode == "SSTV" && up.is_some() {
+        return Err(format!("Transmitter {k}: SSTV is receive only: leave the uplink empty."));
+    }
     if let Some(u) = up.filter(|&u| !in_sat_band(u)) {
         return Err(outside("uplink", u));
     }
@@ -539,7 +563,8 @@ fn custom_tp(k: usize, t: &CustomTp) -> Result<Transponder, String> {
     Ok(Transponder { up: up.map_or(0, f10), down: f10(down), tone, arm: 0, kind })
 }
 
-/// SAT-26: a satellite added in Console as a row with its record (status unknown, flags 0), or what to fix.
+/// SAT-26: a satellite added in Console as a row with its record (status unknown, flags 0 but the SSTV bits of a
+/// transmitter with the SSTV mode or a receive-only one described as "SSTV...", SAT-14.1), or what to fix.
 pub fn custom(c: &CustomIn) -> Result<Row, String> {
     let t = tle(&c.tle)?;
     if c.tps.is_empty() {
@@ -555,6 +580,7 @@ pub fn custom(c: &CustomIn) -> Result<Row, String> {
         let d = tp.desc.trim();
         descs.push(if d.is_empty() {
             match tps[k].kind {
+                Kind::Beacon if tp.mode == "SSTV" => "SSTV".into(),
                 Kind::Aprs => "APRS".into(),
                 Kind::Voice => "FM voice".into(),
                 Kind::Beacon => "FM, receive only".into(),
@@ -582,7 +608,8 @@ pub fn custom(c: &CustomIn) -> Result<Row, String> {
         el: t.el,
         tps,
         ntp: c.tps.len() as u8,
-        flags: 0,
+        flags: sstv_flags(&tps[..c.tps.len()], &descs)
+            | c.tps.iter().enumerate().filter(|(_, t)| t.mode == "SSTV").fold(0, |f, (k, _)| f | Sat::SSTV0 << k),
     };
     debug_assert!(wire::decode(&wire::encode(&sat)).is_ok());
     Ok(row(&sat, t.name, &descs, 0))
@@ -725,7 +752,7 @@ mod tests {
         let p = parse(&file(&[SO50], "2026-11-01")).unwrap();
         let mut old = wire::decode(&p.sats[0].record).unwrap();
         old.el.epoch -= 5 * 86_400;
-        old.flags = Sat::HD;
+        old.flags = Sat::HD | Sat::UHF_ONLY;
         let mut gone = old;
         gone.id = 99_999;
         let held = vec![wire::encode(&gone).to_vec(), wire::encode(&old).to_vec()];
@@ -735,7 +762,53 @@ mod tests {
         let fresh = wire::decode(&out[1]).unwrap();
         assert_eq!(fresh.id, 27_607);
         assert_eq!(fresh.el.epoch, old.el.epoch + 5 * 86_400, "fresh elements");
-        assert_eq!(fresh.flags, Sat::HD, "its flags kept");
+        assert_eq!(fresh.flags, Sat::HD | Sat::UHF_ONLY, "its starting flags kept");
+    }
+
+    /// SAT-14.1: a receive-only transmitter described as "SSTV..." carries the SSTV flag; voice, APRS and other
+    /// receive-only ones don't; a refresh takes the SSTV bits from the file and keeps the radio's starting flags.
+    #[test]
+    fn sstv_flag_from_the_description() {
+        let sstv = r#"{"id":2000025544,"name":"ISS (ZARYA) SSTV","short":"ISS SSTV","status":"active","elements":{"epoch":"2026-10-31T18:10:07.723776","n":15.49131714,"e":0.0007028,"i":51.6332,"raan":344.2755,"w":332.5119,"m":27.5497,"bstar":0.00012291},
+            "transmitters":[{"desc":"Telemetry","mode":"FM","up":null,"down":[437000000,437000000],"tone":null},
+            {"desc":"SSTV downlink, during ARISS SSTV events","mode":"FM","up":null,"down":[145800000,145800000],"tone":null},
+            {"desc":"Mode V/U FM, CTCSS 67.0 Hz; also SSTV Robot36","mode":"FM","up":[145920000,145920000],"down":[436950000,436950000],"tone":"67.0"},
+            {"desc":"sstv Robot36, occasional","mode":"FM","up":null,"down":[437550000,437550000],"tone":null},
+            {"desc":"SSTV","mode":"APRS","up":[145825000,145825000],"down":[145825000,145825000],"tone":null}]}"#;
+        let e: Entry = serde_json::from_str(sstv).unwrap();
+        let (s, _, _) = sat_of(&e).unwrap();
+        assert_eq!(s.id, ISS_SSTV);
+        // the file's order is kept: transponders 1 and 3
+        assert_eq!(s.flags, Sat::SSTV0 << 1 | Sat::SSTV0 << 3);
+        use ferrite_core::sat::Decoder;
+        assert_eq!(
+            (0..5).map(|k| s.decoder(k)).collect::<Vec<_>>(),
+            [None, Some(Decoder::Sstv), None, Some(Decoder::Sstv), Some(Decoder::Aprs)]
+        );
+        assert_eq!(wire::decode(&wire::encode(&s)), Ok(s), "the radio reads the bits back");
+        // a refresh: the SSTV bits from the file, the starting flags from the radio
+        let mut old = s;
+        old.flags = Sat::HD | Sat::SSTV0; // an SSTV bit the file no longer gives
+        let out = refresh(&file(&[sstv], "2026-12-20"), &[wire::encode(&old).to_vec()]).unwrap();
+        assert_eq!(wire::decode(&out[0]).unwrap().flags, Sat::HD | Sat::SSTV0 << 1 | Sat::SSTV0 << 3);
+        // SO-50 carries none
+        let p = parse(&file(&[SO50], "2026-11-01")).unwrap();
+        assert_eq!(wire::decode(&p.sats[0].record).unwrap().flags, 0);
+        // a custom satellite (SAT-26) by the same rule
+        let tp = |mode: &str, down: &str, desc: &str| CustomTp {
+            desc: desc.into(),
+            mode: mode.into(),
+            down: down.into(),
+            up: String::new(),
+            tone: String::new(),
+        };
+        let r = custom(&CustomIn {
+            tle: SO50_TLE.into(),
+            short: String::new(),
+            tps: vec![tp("FM", "436.795", ""), tp("FM", "437.000", "SSTV PD120")],
+        })
+        .unwrap();
+        assert_eq!(wire::decode(&r.record).unwrap().flags, Sat::SSTV0 << 1);
     }
 
     /// SAT-21: a connect writes the list when the radio's set isn't the list's or the list is newer, once a day.
@@ -884,6 +957,42 @@ mod tests {
             tps: vec![tp("FM", "436.795", "", "")]
         })
         .is_err());
+    }
+
+    /// SAT-14.1, SAT-26 (console#241): a custom transmitter with the SSTV mode carries the SSTV bit whatever its
+    /// description, receive only; FM and APRS ones don't.
+    #[test]
+    fn custom_sstv_mode() {
+        let tp = |mode: &str, down: &str, up: &str, desc: &str| CustomTp {
+            desc: desc.into(),
+            mode: mode.into(),
+            down: down.into(),
+            up: up.into(),
+            tone: String::new(),
+        };
+        let r = custom(&CustomIn {
+            tle: SO50_TLE.into(),
+            short: String::new(),
+            tps: vec![
+                tp("FM", "436.795", "145.850", ""),
+                tp("SSTV", "437.100", "", "Robot36 pictures"),
+                tp("APRS", "145.825", "", ""),
+                tp("SSTV", "145.800", "", ""),
+            ],
+        })
+        .unwrap();
+        let s = wire::decode(&r.record).unwrap();
+        assert_eq!(s.flags, Sat::SSTV0 << 1 | Sat::SSTV0 << 3);
+        assert_eq!(s.tps[1].kind, Kind::Beacon, "receive only on the radio");
+        assert_eq!(r.tps[3].desc, "SSTV", "no description: named SSTV");
+        // SSTV with an uplink is refused
+        let e = custom(&CustomIn {
+            tle: SO50_TLE.into(),
+            short: String::new(),
+            tps: vec![tp("SSTV", "436.795", "145.850", "")],
+        })
+        .unwrap_err();
+        assert!(e.contains("SSTV is receive only"), "{e}");
     }
 
     #[test]

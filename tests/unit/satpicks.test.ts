@@ -1,7 +1,7 @@
 // Which satellites go on the radio (SAT-27, SAT-26): the default picks, the 32 places, custom satellites in the list.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaults, fitPicks, merged, picked, RS44, toggle, twoWay, type PickSat } from "../../src/lib/satpicks.ts";
+import { defaults, fitPicks, keepStarting, merged, picked, RS44, toggle, twoWay, type PickSat } from "../../src/lib/satpicks.ts";
 
 const voice = (id: number, status = "active"): PickSat => ({ id, status, tps: [{ up: 145_850_000, kind: "Voice" }] });
 const listen = (id: number): PickSat => ({ id, status: "active", tps: [{ up: 0, kind: "Beacon" }] });
@@ -125,4 +125,18 @@ test("SAT-26: a custom satellite takes the place of the file's with its number, 
   const ids = new Set([2, 7]);
   assert.deepEqual(picked(list, ids, null, 32).ids, [1, 2, 3, 7], "custom ones picked though receive only");
   assert.deepEqual(picked(list, ids, null, 3).ids, [1, 2, 7], "past the places: custom first");
+});
+
+test("SAT-26, SAT-14.1 (console#241): a custom satellite's SSTV bits as typed win over the radio's old flags byte", () => {
+  // typed: SSTV on transmitter 2 (bit 3), nothing else; the radio held half duplex + 70 cm-only Doppler, no SSTV
+  const typed = [0, 0b0000_1000, 1, 0];
+  const held = [0, 0b0000_0011, 1, 0];
+  assert.deepEqual([...keepStarting(typed, held)], [0, 0b0000_1011, 1, 0]);
+  // an SSTV bit the radio held that the satellite no longer has goes
+  assert.deepEqual([...keepStarting([0, 0, 1, 0], [0, 0b0000_0101, 1, 0])], [0, 0b0000_0001, 1, 0]);
+  // nothing held: as typed, and a copy
+  const r = [0, 0b0000_0100, 1, 0];
+  const out = keepStarting(r, undefined);
+  assert.deepEqual([...out], r);
+  assert.notEqual(out as unknown, r as unknown);
 });

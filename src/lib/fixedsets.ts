@@ -39,7 +39,7 @@ export type Split = { country: string; what: string; sets: string[]; source: Sou
 export type RegionFile = { format: string; region: string; name: string; built?: string; sets: FixedSet[]; splits: Split[] };
 
 /** The radio's regions in its stored order (settings value 1 + index; 0 is "not set"). */
-export const REGIONS = ["US", "CA", "UK", "EU", "AU", "NZ", "JP", "OTHER"] as const;
+export const REGIONS = ["US", "CA", "UK", "EU", "AU", "NZ", "JP", "OTHER", "CN"] as const;
 export type Region = (typeof REGIONS)[number];
 export const REGION_NAMES: Record<Region, string> = {
   US: "United States",
@@ -50,9 +50,10 @@ export const REGION_NAMES: Record<Region, string> = {
   NZ: "New Zealand",
   JP: "Japan",
   OTHER: "Other",
+  CN: "China",
 };
 /** As the radio lists them: Canada first, then by name, Other last. */
-export const REGION_ORDER: Region[] = ["CA", "AU", "EU", "JP", "NZ", "UK", "US", "OTHER"];
+export const REGION_ORDER: Region[] = ["CA", "AU", "CN", "EU", "JP", "NZ", "UK", "US", "OTHER"];
 export const FORMAT = "fixed-1";
 
 /** The radio's stored region (Info.region) as a code; null when it isn't set. */
@@ -72,8 +73,10 @@ export function localeRegion(tag: string | undefined): Region {
   const country = parts.slice(1).find((p) => /^[A-Za-z]{2}$/.test(p))?.toUpperCase() ?? "";
   if (country === "US" || country === "CA" || country === "AU" || country === "NZ" || country === "JP") return country;
   if (country === "GB") return "UK";
+  if (country === "CN") return "CN";
   if (EUROPE.has(country)) return "EU";
   if (lang === "ja") return "JP";
+  if (!country && lang === "zh") return "CN";
   if (!country && ["de", "fr", "nl", "it", "es", "sv", "fi", "da", "nb", "nn", "pl", "pt", "cs"].includes(lang)) return "EU";
   return country ? "OTHER" : "US";
 }

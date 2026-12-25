@@ -406,7 +406,7 @@ export const satMap = (record: Uint8Array, now: number, place: { lat: number; lo
 export const satsParse = (json: string): SatsFile => JSON.parse(wasm.sats_parse(json));
 export const satHeld = (rec: Uint8Array): SatRow | null => parsed(wasm.sat_held(rec));
 /** SAT-26: a satellite added in Console: a pasted TLE, an optional name for the radio, its transmitters as typed. */
-export type SatCustomTp = { desc: string; mode: "FM" | "APRS"; down: string; up: string; tone: string };
+export type SatCustomTp = { desc: string; mode: "FM" | "APRS" | "SSTV"; down: string; up: string; tone: string };
 export type SatCustom = { tle: string; short: string; tps: SatCustomTp[] };
 /** SAT-26: a custom satellite as a row with its record; throws what to fix (the TLE's checksums, the bands). */
 export const satCustom = (c: SatCustom): SatRow => JSON.parse(wasm.sat_custom(js(c)));

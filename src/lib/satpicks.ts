@@ -13,6 +13,19 @@ export const RS44 = 44909;
 /** What the picks need of a satellite (a SatRow has it). */
 export type PickSat = { id: number; status: string; tps: { up: number; kind: string }[] };
 
+/** SAT-14.1: the SSTV bits of a record's flags byte (the link record's byte 1: transponder k at bit 2 + k). */
+export const SSTV_BITS = 0x7c;
+
+/**
+ * SAT-26, SAT-21: a custom satellite's record as typed, with the starting flags the radio held for it (byte 1's other
+ * bits: half duplex, Doppler on one side); its SSTV bits stay as typed (SAT-14.1, console#241).
+ */
+export function keepStarting(record: ArrayLike<number>, held: ArrayLike<number> | undefined): Uint8Array {
+  const rec = new Uint8Array(record);
+  if (held) rec[1] = (held[1] & ~SSTV_BITS) | (rec[1] & SSTV_BITS);
+  return rec;
+}
+
 /** Two-way: a transponder with an uplink that isn't a beacon (the radio can transmit to it). */
 export const twoWay = (s: PickSat) => s.tps.some((t) => t.up > 0 && t.kind !== "Beacon");
 

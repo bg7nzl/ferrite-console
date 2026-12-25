@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { SiteData, type Store } from "../../src/lib/sitedata.ts";
-import { airbandSet, combine, correctionUrl, localeRegion, parseRegion, radioRegion, setKey } from "../../src/lib/fixedsets.ts";
+import { REGION_NAMES, REGION_ORDER, REGIONS, airbandSet, combine, correctionUrl, localeRegion, parseRegion, radioRegion, setKey } from "../../src/lib/fixedsets.ts";
 
 const BASE = "https://data.test";
 const fixture = (r: string) => readFileSync(new URL(`../e2e/fixtures/sitedata/fixed/${r}.json`, import.meta.url), "utf8");
@@ -19,12 +19,13 @@ function memStore(): Store {
   };
 }
 
-test("the radio's stored region: 1-8 in the radio's order, 0 not set", () => {
+test("the radio's stored region: 1-9 in the radio's order, 0 not set", () => {
   assert.equal(radioRegion(1), "US");
   assert.equal(radioRegion(2), "CA");
   assert.equal(radioRegion(8), "OTHER");
+  assert.equal(radioRegion(9), "CN");
   assert.equal(radioRegion(0), null);
-  assert.equal(radioRegion(9), null);
+  assert.equal(radioRegion(10), null);
   assert.equal(radioRegion(undefined), null);
 });
 
@@ -37,8 +38,28 @@ test("a first guess from the browser's language", () => {
   assert.equal(localeRegion("ja"), "JP");
   assert.equal(localeRegion("en-AU"), "AU");
   assert.equal(localeRegion("pt-BR"), "OTHER");
+  assert.equal(localeRegion("zh-CN"), "CN");
+  assert.equal(localeRegion("zh-TW"), "OTHER");
+  assert.equal(localeRegion("zh"), "CN");
+  assert.equal(localeRegion("zh-Hans"), "CN");
   assert.equal(localeRegion("en"), "US");
   assert.equal(localeRegion(undefined), "US");
+});
+
+test("China's region: the radio's list order and the fixed/CN.json path", async () => {
+  assert.deepEqual(REGION_ORDER, ["CA", "AU", "CN", "EU", "JP", "NZ", "UK", "US", "OTHER"]);
+  assert.equal(REGION_ORDER.length, REGIONS.length);
+  for (const r of REGIONS) assert.ok(REGION_NAMES[r], r);
+  const asked: string[] = [];
+  const cn = JSON.stringify({ format: "fixed-1", region: "CN", name: "China", sets: [], splits: [] });
+  const fetchFn = (async (u: string) => {
+    asked.push(u);
+    return u === `${BASE}/fixed/CN.json` ? new Response(cn) : new Response("", { status: 404 });
+  }) as typeof fetch;
+  const client = new SiteData({ base: BASE, fetch: fetchFn, store: memStore() });
+  const got = await client.fixed(radioRegion(9)!);
+  assert.deepEqual(asked, [`${BASE}/fixed/CN.json`]);
+  assert.equal(parseRegion(got.text, "CN").region, "CN");
 });
 
 test("a region file: checked, then the region's sets before OTHER's", () => {
