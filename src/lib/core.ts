@@ -1024,8 +1024,13 @@ export const ftxAdif = (qsos: FtxQso[]): string => wasm.ft8_adif(js(qsos));
 
 /** The radio a backup came from; a hint in the file, not validated on restore. */
 export type FtxBackupRadio = { callsign: string; firmware: string; model: string };
-/** What a backup file holds and what a restore will write and skip. */
-export type FtxRestoreStats = { total: number; restorable: number; unmappable: number };
+/** What a backup file holds and what a restore will write and skip; `sources` counts the record format each came from. */
+export type FtxRestoreStats = {
+  total: number;
+  restorable: number;
+  unmappable: number;
+  sources: { v1: number; v2: number };
+};
 /** A backup file read back: the QSOs to write and their counts. */
 export type FtxRestoreResult = { records: FtxQso[]; stats: FtxRestoreStats };
 /** One link record of any known format (v1 53 bytes, v2 64) as an Item's JSON text, or "null". */

@@ -132,6 +132,9 @@
         Replace the radio's {restore.existing} record{restore.existing === 1 ? "" : "s"} with the backup's {restore.stats.restorable} record{restore.stats.restorable === 1 ? "" : "s"}.
         The radio's log is cleared first, then each record is written back.
       </p>
+      <p class="sub">
+        The backup holds {restore.stats.sources.v1} record{restore.stats.sources.v1 === 1 ? "" : "s"} from the old record format and {restore.stats.sources.v2} record{restore.stats.sources.v2 === 1 ? "" : "s"} from the current one.
+      </p>
       {#if restore.stats.unmappable}
         <p class="sub">
           {restore.stats.unmappable} of the backup's {restore.stats.total} records cannot be mapped to the current record format and will be skipped.
@@ -140,13 +143,18 @@
       {#if !restore.formatChecked}
         <p class="sub">The radio's log is empty, so its record format could not be checked; there are no records on it to lose.</p>
       {/if}
+      {#if restore.notReturned}
+        <p class="sub">
+          {restore.notReturned} of the radio's {restore.existing} records could not be read back and will be lost when the log is replaced.
+        </p>
+      {/if}
       {#if ftxlog.base === null ? ftxlog.rows.length > 0 : ftxlog.pending}
         <p class="sub">This page's unwritten changes will be discarded and replaced by what the radio holds after the restore.</p>
       {/if}
       <p class="sub">The radio's whole log is replaced. Back it up first if you want to keep it.</p>
       <div class="actions">
         <button class="btn" onclick={() => (restore = null)}>Cancel</button>
-        <button class="btn danger" disabled={!!ftxlog.busy} onclick={confirmRestore}>Confirm</button>
+        <button class="btn danger" disabled={!connected || !!ftxlog.busy} onclick={confirmRestore}>Confirm</button>
       </div>
     </div>
   </div>

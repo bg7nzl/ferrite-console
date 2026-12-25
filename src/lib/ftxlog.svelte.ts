@@ -27,10 +27,14 @@ export type FtxRestorePreview = {
   stats: FtxRestoreStats;
   existing: number;
   formatChecked: boolean;
+  /** Records the radio holds but did not return (unreadable in its flash): a restore clears them too. */
+  notReturned: number;
 };
 
 const ADD = 0xffff;
 const BAD_ARG = 3;
+const V1_LEN = 53;
+const V2_LEN = 64;
 
 /** Every record the radio holds by index ascending (the radio's order, newest first), decoded. */
 async function heldRecords(link: Link, progress?: (at: number) => void): Promise<FtxQso[]> {
@@ -42,6 +46,52 @@ async function heldRecords(link: Link, progress?: (at: number) => void): Promise
     if (q) rows.push(q);
   }
   return rows;
+}
+
+/** The radio's records as they came back, and `held`: the radio's own record count (the last `at` it answered). */
+async function readForCheck(link: Link, progress?: (at: number) => void): Promise<{ held: number; map: Map<number, Uint8Array> }> {
+  let held = 0;
+  const map = await link.readMany(P.what.FTX_QSO, 0, 252, (at) => {
+    held = at;
+    progress?.(at);
+  });
+  return { held, map };
+}
+
+/** Why a restore must not write over this radio's log (its record format is not the current one, or that could not be
+ *  checked); null when the log may be replaced. The same check runs at preview and again just before writing. */
+function formatRefusal(held: number, map: Map<number, Uint8Array>): string | null {
+  // The radio reports no records: there is nothing to lose and no record format to look at.
+  if (held === 0) return null;
+  const wrong = [...map.values()].find((rec) => rec.length !== V2_LEN);
+  if (wrong) {
+    return (
+      `This radio's FTX records are not in the current format (a record is ${wrong.length} bytes, not ${V2_LEN}). ` +
+      "Restoring would clear the log first and then fail to write the backup in. " +
+      "Back this radio's records up first (Backup reads the old format), then update the radio's firmware, then restore."
+    );
+  }
+  if (!map.size) {
+    return (
+      `The radio reports ${held} record${held === 1 ? "" : "s"}, but none could be read back, so its record format ` +
+      "could not be checked. Restoring would clear the log first and could lose records that are still on the radio."
+    );
+  }
+  return null;
+}
+
+/** `k records could not be read` with each reason, by record length ascending: a wrong length is not a known format,
+ *  a known length that does not decode is a corrupt record. */
+function unreadable(bad: number[]): string {
+  const counts = new Map<number, number>();
+  for (const len of bad) counts.set(len, (counts.get(len) ?? 0) + 1);
+  const reasons = [...counts.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([len, k]) => {
+      if (len !== V1_LEN && len !== V2_LEN) return `${k} of an unknown length ${len}`;
+      return k === 1 ? `1 not a valid ${len}-byte record` : `${k} not valid ${len}-byte records`;
+    });
+  return `${bad.length} record${bad.length === 1 ? "" : "s"} could not be read: ${reasons.join(", ")}`;
 }
 
 function linkError(e: unknown): string {
@@ -165,12 +215,15 @@ class FtxLog {
   /** Read the whole log in every format Console knows and download it as a backup JSON file. */
   async backup() {
     const link = radio.connectedLink;
-    if (!link) return;
+    if (!link) {
+      this.error = "Not connected: nothing was read from the radio.";
+      return;
+    }
     this.error = "";
     this.notice = "";
     this.busy = "Reading FTX records";
     try {
-      const map = await link.readMany(P.what.FTX_QSO, 0, 252, (at) => (this.busy = `Reading FTX records: ${at}`));
+      const { held, map } = await readForCheck(link, (at) => (this.busy = `Reading FTX records: ${at}`));
       const indexes = [...map.keys()].sort((a, b) => a - b);
       const items: string[] = [];
       const bad: number[] = [];
@@ -182,15 +235,19 @@ class FtxLog {
         else items.push(text);
       }
       const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
-      const lengths = [...new Set(bad)].sort((a, b) => a - b).join(", ");
+      // Records the radio holds but did not return: a gap in the middle or a damaged record at the old end.
+      const notReturned = Math.max(0, held - map.size);
       if (!items.length) {
-        this.error = !indexes.length
-          ? "The radio's log is empty — nothing to back up."
-          : `${n(bad.length, "record")} could not be read (lengths: ${lengths}).`;
+        if (held === 0) {
+          this.error = "The radio's log is empty — nothing to back up.";
+        } else {
+          const why: string[] = [];
+          if (bad.length) why.push(unreadable(bad));
+          if (notReturned) why.push(`${n(notReturned, "record")} held by the radio could not be returned`);
+          this.error = `${why.join("; ")}.`;
+        }
         return;
       }
-      // Gaps between 0 and the highest index the radio answered: those records were not returned at all.
-      const gaps = indexes[indexes.length - 1] + 1 - indexes.length;
       const info = radio.info;
       const from: FtxBackupRadio = {
         callsign: info?.callsign ?? "",
@@ -203,10 +260,11 @@ class FtxLog {
       const doc = JSON.parse(text) as { count: number; sources: { v1: number; v2: number }; unmappable: number };
       const who = (radio.info?.callsign || "radio").replace(/[^A-Za-z0-9-]/g, "");
       const day = now.toISOString().slice(0, 10);
-      const unreadable = bad.length ? ` (lengths: ${lengths})` : "";
-      const details =
-        `${doc.sources.v1} v1, ${doc.sources.v2} v2, ${doc.unmappable} unmappable skipped on restore, ` +
-        `${n(bad.length, "record")} unreadable${unreadable}, ${n(gaps, "index gap")}`;
+      const details = [
+        `${doc.sources.v1} v1, ${doc.sources.v2} v2, ${doc.unmappable} unmappable skipped on restore`,
+        ...(bad.length ? [unreadable(bad)] : []),
+        `${n(notReturned, "record")} held by the radio but not returned`,
+      ].join(", ");
       // "Saved" only when it is: a browser download may still be held back or asked about (download.ts).
       const saved = await download(`ferrite-ftx-records-${who}-${day}.json`, text, "application/json");
       this.notice = saveLine(saved, "Backed up", `${n(doc.count, "record")} (${details})`);
@@ -220,25 +278,20 @@ class FtxLog {
   /** Check a backup file against the radio before anything is written; null when refused (the reason is in `error`). */
   async previewRestore(text: string): Promise<FtxRestorePreview | null> {
     const link = radio.connectedLink;
-    if (!link) return null;
+    if (!link) {
+      this.error = "Not connected: the backup was not checked.";
+      return null;
+    }
     this.error = "";
     this.busy = "Checking the backup";
     try {
       const { records, stats } = ftxRestore(text);
       this.busy = "Reading FTX records";
-      const map = await link.readMany(P.what.FTX_QSO, 0, 252, (at) => (this.busy = `Reading FTX records: ${at}`));
-      let formatChecked = true;
-      if (!map.size) {
-        // An empty log has no record to look at: there is nothing to lose and no format to check.
-        formatChecked = false;
-      } else {
-        const wrong = [...map.values()].find((rec) => rec.length !== 64);
-        if (wrong) {
-          this.error =
-            `This radio's FTX records are not in the current format (a record is ${wrong.length} bytes, not 64). ` +
-            "Restoring would clear the log first and then fail to write the backup in; update the radio's firmware first.";
-          return null;
-        }
+      const { held, map } = await readForCheck(link, (at) => (this.busy = `Reading FTX records: ${at}`));
+      const refusal = formatRefusal(held, map);
+      if (refusal) {
+        this.error = refusal;
+        return null;
       }
       // Defensive again on this side: the core has already checked these.
       if (records.length < 1 || records.length > 252) {
@@ -250,7 +303,7 @@ class FtxLog {
         this.error = `The backup has a record the radio would refuse: ${bad}`;
         return null;
       }
-      return { records, stats, existing: map.size, formatChecked };
+      return { records, stats, existing: held, formatChecked: held > 0, notReturned: Math.max(0, held - map.size) };
     } catch (e) {
       this.error = linkError(e);
       return null;
@@ -262,15 +315,27 @@ class FtxLog {
   /** Write the backup's records over the radio's log (clear, then oldest first), and read it back to check. */
   async applyRestore(records: FtxQso[], unmappable = 0) {
     const link = radio.connectedLink;
-    if (!link) return;
+    if (!link) {
+      this.error = "Not connected: nothing was sent to the radio.";
+      return;
+    }
     this.error = "";
-    this.notice = "";
     this.busy = "Restoring FTX records";
     const n = (k: number) => `${k} record${k === 1 ? "" : "s"}`;
     const skipped = unmappable ? `; ${unmappable} unmappable record${unmappable === 1 ? "" : "s"} skipped` : "";
     // False until the write is entered: a failure before that has not touched the radio's log.
     let writing = false;
     try {
+      // Check the radio's record format again just before writing: since the preview the link may have reconnected
+      // to another radio, or one with an older firmware that would take the clear and then refuse the records.
+      this.busy = "Reading FTX records";
+      const before = await readForCheck(link, (at) => (this.busy = `Reading FTX records: ${at}`));
+      const refusal = formatRefusal(before.held, before.map);
+      if (refusal) {
+        this.error = refusal;
+        return;
+      }
+      this.notice = "";
       const recs = [
         { index: ADD, record: new Uint8Array() },
         ...[...records].sort((a, b) => a.start - b.start).map((q) => ({ index: ADD, record: ftxRecord(q) })),
@@ -278,14 +343,18 @@ class FtxLog {
       writing = true;
       await link.writeRecords(P.what.FTX_QSO, recs, (done) => (this.busy = `Restoring FTX records: ${Math.max(0, done - 1)}`));
       this.busy = "Reading FTX records";
-      const held = await heldRecords(link, (at) => (this.busy = `Reading FTX records: ${at}`));
+      let readAt = 0;
+      const held = await heldRecords(link, (at) => {
+        readAt = at;
+        this.busy = `Reading FTX records: ${at}`;
+      });
       this.rows = held;
       this.base = held.map((q) => ({ ...q }));
-      if (held.length === records.length) {
+      if (held.length === records.length && readAt === records.length) {
         this.notice = `Restored ${n(records.length)}; the radio now holds ${held.length}${skipped}.`;
       } else {
         this.error =
-          `Restored ${n(records.length)}, but the radio holds ${held.length} after reading it back${skipped}: ` +
+          `Restored ${n(records.length)}, but the radio reports ${n(readAt)} and ${n(held.length)} could be read back${skipped}: ` +
           "the log may be incomplete. Back the radio's records up first, then try again.";
       }
     } catch (e) {
