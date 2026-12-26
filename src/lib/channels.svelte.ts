@@ -62,12 +62,12 @@ import { partRadio, radio } from "./radio.svelte";
 /** A read's progress; total 0 is an indeterminate bar (how much is to come isn't known yet). */
 export type Progress = { label: string; done: number; total: number };
 
-/** CHANUTF: the naming fonts, fetched once from `/fonts/` (scripts/fonts.mjs copies them) and loaded into the core. */
+/** CHANUTF: the naming fonts, fetched once from `fonts/` under the build's base (scripts/fonts.mjs copies them) and loaded into the core. */
 let nameFonts: Promise<void> | null = null;
 export function ensureNameFonts(): Promise<void> {
   nameFonts ??= (async () => {
     for (let i = 0; i < NAME_FONT_FILES.length; i++) {
-      const r = await fetch(`/fonts/${NAME_FONT_FILES[i]}`);
+      const r = await fetch(`${import.meta.env.BASE_URL}fonts/${NAME_FONT_FILES[i]}`);
       if (!r.ok) throw new Error(`name font ${NAME_FONT_FILES[i]}: HTTP ${r.status}`);
       setNameFont(i, new Uint8Array(await r.arrayBuffer()));
     }
