@@ -1139,6 +1139,48 @@ mod tests {
     }
 
     #[test]
+    fn frontend_item_text_join_round_trips_through_backup() {
+        // The browser gets each item as JSON text from `ft8_record_any`, joins those texts into an array
+        // (`ftxlog.svelte.ts` `backup()`) and hands that text to `ft8_backup`; this pins that text boundary
+        // across every item shape: v1 ground, v1 satellite, v1 unmappable, and v2.
+        let items = vec![
+            decode_any(&V1_GROUND).unwrap(),
+            decode_any(&v1_sat()).unwrap(),
+            decode_any(&v1_at(V1_GROUND, 52, &[15])).unwrap(),
+            decode_any(&v2_record(&v2_qso())).unwrap(),
+        ];
+        let texts: Vec<String> = items.iter().map(|it| serde_json::to_string(it).unwrap()).collect();
+        let joined = format!("[{}]", texts.join(","));
+        let parsed: Vec<Item> = serde_json::from_str(&joined).expect("the joined item texts parse");
+        assert_eq!(parsed, items);
+        let saved = "2026-12-25T18:00:00Z";
+        assert_eq!(
+            backup(&parsed, &radio(), saved).unwrap(),
+            backup(&items, &radio(), saved).unwrap()
+        );
+    }
+
+    #[test]
+    fn restore_stats_json_keys_are_exactly_the_contract() {
+        let (_, stats) = restore(&backup_text()).expect("a valid backup restores");
+        let v = serde_json::to_value(stats).unwrap();
+        let obj = v.as_object().unwrap();
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["restorable", "sources", "total", "unmappable"]);
+        for k in ["total", "restorable", "unmappable"] {
+            assert!(obj[k].as_u64().is_some(), "{k} is an unsigned integer");
+        }
+        let src = obj["sources"].as_object().unwrap();
+        let mut skeys: Vec<&str> = src.keys().map(String::as_str).collect();
+        skeys.sort_unstable();
+        assert_eq!(skeys, ["v1", "v2"]);
+        for k in ["v1", "v2"] {
+            assert!(src[k].as_u64().is_some(), "sources.{k} is an unsigned integer");
+        }
+    }
+
+    #[test]
     fn absolute_end_is_kept_in_backup_and_only_4094_is_lossy_on_write_back() {
         // v1 carries absolute end seconds; 4094 s is only the current wire record's 12-bit delta cap.
         let start = 1_700_000_000u32;

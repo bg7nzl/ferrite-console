@@ -1484,7 +1484,7 @@ pub fn ft8_backup(items: &str, radio: &str, saved: &str) -> Result<String, JsErr
     ferrite_console_core::ftx_records::backup(&i, &r, saved).map_err(|e| JsError::new(&e))
 }
 
-/// A backup file as JSON `{"records":[Qso..],"stats":{"total":N,"restorable":N,"unmappable":N}}`, or why not.
+/// A backup file as JSON `{"records":[Qso..],"stats":{"total":N,"restorable":N,"unmappable":N,"sources":{"v1":N,"v2":N}}}`, or why not.
 #[wasm_bindgen]
 pub fn ft8_restore(text: &str) -> Result<String, JsError> {
     let (records, stats) =
