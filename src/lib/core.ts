@@ -137,7 +137,7 @@ export type Protocol = {
   waypointAdd: number;
   /** LINK-63: WRITE_MANY of `what::SAT` with length 0 at this index clears every satellite. */
   satAll: number;
-  event: Record<"SUB_HEARD" | "SUB_MSGS" | "SUB_UI" | "SUB_LOG" | "SUB_STATE" | "STATE" | "LOG" | "HEARD" | "MSG" | "MSG_STATE" | "UI" | "QUIET_MS" | "DICT", number>;
+  event: Record<"SUB_HEARD" | "SUB_MSGS" | "SUB_UI" | "SUB_LOG" | "SUB_STATE" | "STATE" | "LOG" | "HEARD" | "MSG" | "MSG_STATE" | "UI" | "APRS_RESET" | "QUIET_MS" | "DICT", number>;
   knobMax: number;
   keys: string[];
   timing: Timing;
@@ -901,6 +901,8 @@ export type AprsEvent =
   | { kind: "ui" }
   /** LINK-57: an event logged on the radio (kind 5), as LOG_READ gives it. */
   | { kind: "log"; record: LogRecord }
+  /** The radio's APRS arm finished a soft restart (kind 8): read heard/messages/settings again. */
+  | { kind: "aprs_reset" }
   | { kind: "unknown"; code: number };
 
 export const parseHeard = (rest: Uint8Array): { count: number; stations: Station[] } | null => JSON.parse(wasm.parse_heard(rest));

@@ -183,7 +183,7 @@ pub fn protocol() -> String {
         "waypointAdd": lists::WAYPOINT_ADD,
         "satAll": ferrite_console_core::link::ADD,
         "event": { "SUB_HEARD": event::SUB_HEARD, "SUB_MSGS": event::SUB_MSGS, "SUB_UI": event::SUB_UI, "SUB_LOG": event::SUB_LOG, "SUB_STATE": event::SUB_STATE, "STATE": event::STATE, "LOG": event::LOG, "HEARD": event::HEARD,
-                   "MSG": event::MSG, "MSG_STATE": event::MSG_STATE, "UI": event::UI, "QUIET_MS": event::QUIET_MS, "DICT": liveview::DICT },
+                   "MSG": event::MSG, "MSG_STATE": event::MSG_STATE, "UI": event::UI, "APRS_RESET": event::APRS_RESET, "QUIET_MS": event::QUIET_MS, "DICT": liveview::DICT },
         "knobMax": key::KNOB_MAX,
         "keys": keys::NAMES,
         "timing": timing::TIMING,

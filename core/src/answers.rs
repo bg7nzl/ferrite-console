@@ -378,6 +378,7 @@ mod tests {
         assert_eq!(status_text(7, &[]), "busy");
         assert_eq!(status_text(11, &[]), "gps locked");
         assert_eq!(status_text(9, b"no name"), "invalid: no name");
+        assert_eq!(status_text(9, b"APRS unavailable: FTX running"), "invalid: APRS unavailable: FTX running");
         assert_eq!(status_text(42, &[]), "status 42");
         assert_eq!(baud_payload(460_800), 460_800u32.to_le_bytes());
         assert_eq!(auth_payload("1234"), b"1234");

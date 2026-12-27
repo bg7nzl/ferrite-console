@@ -73,6 +73,8 @@ class Aprs {
   /** Events arrived since the last read (for the pages' "live" mark). */
   events = $state(0);
   private users = 0;
+  /** A refresh was asked for while one is in flight (a restore/reset event arrived): run it once more after. */
+  private again = false;
   /** LINK-52.1: messages to us read in Console, kept read here when the radio's firmware can't be told (or not yet). */
   private readHere = new Set<string>();
   private reading = new Set<string>();
@@ -108,6 +110,11 @@ class Aprs {
   async refresh() {
     const link = radio.connectedLink;
     if (!link) return;
+    if (this.busy) {
+      this.again = true; // coalesce restore/gap/live refresh requests while a read is in flight
+      return;
+    }
+    this.again = false;
     this.forLink = link;
     this.error = "";
     this.busy = "Reading the heard list and messages";
@@ -134,6 +141,10 @@ class Aprs {
       this.forLink = null;
     } finally {
       this.busy = "";
+      if (this.again) {
+        this.again = false;
+        void this.refresh();
+      }
     }
   }
 
@@ -154,7 +165,12 @@ class Aprs {
       void this.refresh(); // some were lost: read the lists again
       return;
     }
-    if (!ev || !this.loaded) return;
+    if (!ev) return;
+    if (ev.kind === "aprs_reset") {
+      void this.refresh(); // APRS soft restart finished: read heard/messages/settings again
+      return;
+    }
+    if (!this.loaded) return;
     const now = Date.now();
     if (ev.kind === "heard") {
       const s: HeardRow = { ...ev.station, at: atOf(ev.station.ago_s, now) };

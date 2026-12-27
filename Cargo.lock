@@ -1022,9 +1022,9 @@ dependencies = [
 
 [[package]]
 name = "esftx"
-version = "0.1.6"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c4f1a90ed87d7029f5877a167b562effd26007af3329e65750f0a0c34be0843"
+checksum = "9c40ec6f87038491b375b8a3a91597803cb2317b58a9710b96a5bbb362865f46"
 
 [[package]]
 name = "event-listener"

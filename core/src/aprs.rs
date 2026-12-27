@@ -159,6 +159,8 @@ pub enum Event {
     Ui,
     /// LINK-57: an event logged (kind 5), as the Activity Log's record.
     Log { record: crate::log::Record },
+    /// The radio's APRS arm finished a soft restart (kind 8): read the heard list, messages and settings again.
+    AprsReset,
     Unknown { code: u8 },
 }
 
@@ -171,6 +173,7 @@ pub fn parse_event(payload: &[u8]) -> Option<Event> {
         ev::MSG_STATE => Event::MessageState { count: r.u16()?, message: message(&mut r)? },
         ev::UI => Event::Ui,
         ev::LOG => Event::Log { record: crate::log::record(&mut r)? },
+        ev::APRS_RESET => Event::AprsReset,
         k => Event::Unknown { code: k },
     })
 }
@@ -341,8 +344,69 @@ pub(crate) mod tests {
         p.extend_from_slice(one);
         assert_eq!(parse_event(&p), Some(Event::Heard { count: 11, station: h.stations[0].clone() }));
         assert_eq!(parse_event(&[ev::UI, 1, 2]), Some(Event::Ui));
+        assert_eq!(parse_event(&[ev::APRS_RESET]), Some(Event::AprsReset));
         assert_eq!(parse_event(&[9]), Some(Event::Unknown { code: 9 }));
         assert_eq!(parse_event(&[ev::MSG, 1]), None);
+    }
+
+    /// T4: a radio's restore sends kind 8 under an APRS subscription; the new Core parses it, and a future unknown
+    /// kind still parses as Unknown (the older Console's pattern, ignored while the sequence advances).
+    #[test]
+    fn aprs_reset_parses_and_future_kind_is_unknown() {
+        assert_eq!(ev::APRS_RESET, 8);
+        assert_eq!(parse_event(&[8, 0, 1]), Some(Event::AprsReset), "kind 8 with the empty body (or a future one)");
+        assert_eq!(parse_event(&[ev::APRS_RESET]), Some(Event::AprsReset));
+        assert_eq!(parse_event(&[44]), Some(Event::Unknown { code: 44 }));
+        assert_eq!(parse_event(&[]), None);
+    }
+
+    /// T4: ferrite's session sends kind 8 under an APRS subscription after a soft restart; Console's parser turns
+    /// it into `Event::AprsReset` (which the APRS state refreshes on), and the event sequence advances normally.
+    #[test]
+    fn restore_event_through_ferrites_session_parses() {
+        let set = Box::leak(Box::new(Settings::DEFAULT));
+        let mut app = App::new(set);
+        while app.pop_cmd().is_some() {}
+        let store = Sample::new();
+        let dev = Device { tx_built: true, ..Device::default() };
+        let mut s = RadioSession::new(true);
+        let mut now = 1000u32;
+        let mut out = Out(Vec::new());
+        let mut wr = [0u8; MAX_WIRE];
+        let n = link::build(msg::SUBSCRIBE, 1, &subscribe_payload(ev::SUB_HEARD | ev::SUB_MSGS, 0, false, false), &mut wr).unwrap();
+        for &b in &wr[..n] {
+            s.feed(b, now, if b == 0 { Some(0) } else { None });
+        }
+        for _ in 0..10 {
+            now += 10;
+            let tick = || u64::from(now) * ferrite_core::utc::TICKS_PER_MS;
+            s.poll(&mut app, &store, &dev, &LiveAll::default(), now, &tick, &mut out);
+            while let Some(w) = app.pop_write() {
+                store.apply(w);
+            }
+        }
+        assert!(!out.0.is_empty(), "SUBSCRIBE answered");
+        out.0.clear();
+        s.reset_aprs_events();
+        s.aprs_restored();
+        for _ in 0..10 {
+            now += 50;
+            s.events(&mut app, &store, &dev, &LiveAll::default(), now, None, &mut out);
+        }
+        let frames: Vec<Vec<u8>> = out.0.split(|&b| b == 0).filter(|f| !f.is_empty()).map(|f| f.to_vec()).collect();
+        assert!(!frames.is_empty(), "restore events are pushed");
+        let mut seqs = Vec::new();
+        for mut f in frames {
+            let p = link::parse(&mut f).unwrap();
+            assert_eq!(p.ty, msg::EVENT);
+            seqs.push(p.seq);
+            if seqs.len() == 1 {
+                assert_eq!(parse_event(p.payload), Some(Event::AprsReset), "the restore event comes first");
+            }
+        }
+        for w in seqs.windows(2) {
+            assert_eq!(w[1], w[0].wrapping_add(1), "the event seq advances normally: {seqs:?}");
+        }
     }
 }
 
