@@ -87,6 +87,9 @@ class Radio {
   subMask = $state(0);
   /** The radio answered SUBSCRIBE `unknown type`: firmware before LINK-46 (polling only, no APRS events). */
   noEvents = $state(false);
+  /** The radio refused Live View's retired UI events (`SUBSCRIBE` with bit 4: `unknown type`, or a dictionary this
+   *  Console doesn't know): the screen is polled, while the other events (APRS, log, state, lists) stay subscribed. */
+  noLiveEvents = $state(false);
   /** Live View comes from the radio's updates now (not the polled readback). */
   get liveByEvents() {
     return (this.subMask & 4) !== 0;
@@ -432,13 +435,14 @@ class Radio {
     void this.subscriptions(gen);
   }
 
-  /** Live View by the radio's updates: Bluetooth (unless `?liveview=poll`), or anywhere with `?liveview=events`. */
+  /** Live View by the radio's updates: Bluetooth (unless `?liveview=poll`), or anywhere with `?liveview=events`;
+   *  not when there are no events at all, or when the radio has retired Live View's UI events (`noLiveEvents`). */
   private get eventsForLive() {
-    if (this.noEvents || this.kind === "demo") return false;
+    if (this.noEvents || this.noLiveEvents || this.kind === "demo") return false;
     return LIVE_MODE === "events" || (this.kind === "bluetooth" && LIVE_MODE !== "poll");
   }
 
-  /** The mask wanted now. */
+  /** The mask wanted now (no bit 4 once `noLiveEvents`; nothing at all once `noEvents`). */
   private wanted() {
     let m = 0;
     for (const w of this.wants.values()) m |= w;
@@ -592,7 +596,9 @@ class Radio {
 
   /**
    * The subscription (LINK-46): SUBSCRIBE when the mask wanted changes or the Live View must start over, renewed
-   * every 5 s; mask 0 ends it.
+   * every 5 s; mask 0 ends it. A radio that refuses the retired Live View UI events (bit 4, `unknown type`) or
+   * knows another dictionary still takes the other events: bit 4 is dropped (`noLiveEvents`), the rest stays
+   * subscribed, and Live View falls back to the `UI` text readback.
    */
   private async subscriptions(gen: number) {
     let renewAt = 0;
@@ -601,6 +607,7 @@ class Radio {
       const want = this.wanted();
       const now = performance.now();
       if (want & 4 && this.subMask & 4 && now - this.lastUiAt > UI_SILENT_MS) this.resync = true;
+      let degraded = false;
       try {
         if (link && (want !== this.subMask || this.resync)) {
           this.resync = false;
@@ -611,9 +618,15 @@ class Radio {
           const dict = await link.subscribe(want);
           if (gen !== this.generation) return;
           if (want & 4 && dict !== P.event.DICT) {
-            this.noEvents = true; // a dictionary this Console doesn't know: poll instead
-            await link.subscribe(0);
-            this.subMask = 0;
+            // a dictionary this Console doesn't know (an old firmware) or Live View's events gone: poll instead,
+            // but keep the other events subscribed
+            this.noLiveEvents = true;
+            this.wake?.(); // the poll loop reads the screen now, not after its 60 s wait
+            const rest = want & ~4;
+            // the radio accepted `want` (bit 4 included): drop bit 4 there too (`subscribe(0)` ends it when rest is 0)
+            await link.subscribe(rest);
+            if (gen !== this.generation) return;
+            this.subMask = rest;
           } else this.subMask = want;
           renewAt = performance.now() + RENEW_MS;
           this.wake?.(); // the poll loop starts or stops reading the screen
@@ -624,11 +637,36 @@ class Radio {
       } catch (e) {
         if (gen !== this.generation) return;
         if (e instanceof RadioError && e.status === 2) {
-          this.noEvents = true; // firmware before LINK-46
-          this.subMask = 0;
-          this.wake?.();
+          if (want & 4 && !this.noLiveEvents) {
+            // the radio refuses the retired Live View UI events: disable only those, re-subscribe the rest at once
+            // so APRS, the event log and the radio state stay live
+            this.noLiveEvents = true;
+            this.wake?.(); // the poll loop reads the screen now, not after its 60 s wait
+            const rest = want & ~4;
+            try {
+              if (rest !== this.subMask) {
+                await link!.subscribe(rest);
+                if (gen !== this.generation) return;
+                this.subMask = rest;
+              }
+              renewAt = performance.now() + RENEW_MS;
+              degraded = true;
+            } catch (e2) {
+              if (gen !== this.generation) return;
+              if (e2 instanceof RadioError && e2.status === 2) {
+                this.noEvents = true; // the radio takes no events at all: firmware before LINK-46
+                this.subMask = 0;
+                this.wake?.();
+              }
+            }
+          } else {
+            this.noEvents = true; // firmware before LINK-46
+            this.subMask = 0;
+            this.wake?.();
+          }
         }
       }
+      if (degraded) continue; // the next round reads the screen at once
       await new Promise<void>((r) => {
         this.subWake = r;
         setTimeout(r, 1000);
@@ -794,6 +832,7 @@ class Radio {
     this.busy = "";
     this.subMask = 0;
     this.noEvents = false;
+    this.noLiveEvents = false;
     this.resync = false;
     this.live_?.free();
     this.live_ = null;

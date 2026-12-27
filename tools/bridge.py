@@ -19,7 +19,8 @@ The WebSocket (ws://127.0.0.1:8765 by default, 127.0.0.1 only):
 
 Test hooks (the simulator only, never a radio): {"inject_event": [bytes]} sends Console an EVENT frame (LINK-46)
 with that payload as the radio's next one would come (an APRS station heard, which the headless simulator can't
-hear); {"drop_ui": N} drops the next N Live View events from the simulator (a lost update, LINK-48);
+hear); {"drop_ui": N} drops the next N Live View events from the simulator (a lost update, LINK-48; deprecated: the
+firmware has retired the Live View UI events, kept for old-firmware tests);
 {"hello_protocol": N} makes the next client's session see protocol N in every HELLO answer (an old Ferrite, decision
 385: Console must only update it) until that session sends REBOOT (the "new firmware" then answers as it is) or ends.
 
@@ -348,7 +349,7 @@ class Bridge:
         self.fakeboot_mode = fakeboot_mode
         self.boot = None
         self.busy = False
-        # {"hello_protocol": N}: for the next client's session (test hook)
+        # {"hello_protocol": N}: for the next client's session (test hook); {"drop_ui": N} is deprecated (old firmware)
         self.next_hello = None
 
     async def client(self, r, w):

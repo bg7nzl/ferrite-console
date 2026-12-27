@@ -391,7 +391,7 @@ pub(crate) mod tests {
         s.aprs_restored();
         for _ in 0..10 {
             now += 50;
-            s.events(&mut app, &store, &dev, &LiveAll::default(), now, None, &mut out);
+            s.events(&mut app, &store, &dev, &LiveAll::default(), now, &mut out);
         }
         let frames: Vec<Vec<u8>> = out.0.split(|&b| b == 0).filter(|f| !f.is_empty()).map(|f| f.to_vec()).collect();
         assert!(!frames.is_empty(), "restore events are pushed");

@@ -410,7 +410,7 @@ impl RadioSide {
         let mut out = Out(Vec::new());
         for _ in 0..8 {
             self.now = self.now.wrapping_add(50);
-            self.link.events(&mut self.app, &self.store, &self.dev, &LiveAll::default(), self.now, None, &mut out);
+            self.link.events(&mut self.app, &self.store, &self.dev, &LiveAll::default(), self.now, &mut out);
         }
         out.0
             .split(|&b| b == 0)
