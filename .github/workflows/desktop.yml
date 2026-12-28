@@ -22,9 +22,10 @@ jobs:
   macos:
     name: macos
     # The arm64 pool (macos-latest/macos-15/macos-26) has been starved for weeks:
-    # jobs queue ~15 minutes, are never acquired, and the run fails. The Intel
+    # jobs queue ~15 minutes, are never acquired, and the run fails. The x64
     # pool is separate, and universal-apple-darwin cross-compiles aarch64 from it.
-    runs-on: macos-15-intel
+    # macos-15-intel went the same way on Dec 27, 2026; macos-26-intel was assigned.
+    runs-on: macos-26-intel
     defaults:
       run:
         shell: bash
