@@ -6,6 +6,7 @@
   // to the stations). The radio's waypoints (GPS-10, as APRS › Waypoints holds them, unwritten edits too) are a layer
   // of their own, switched on and off here (remembered on this computer).
   import { aprs, ago, compass, distance, distText } from "../aprs.svelte";
+  import { beaconlog } from "../beaconlog.svelte";
   import { degrees, SOURCE_WORDS, waypoints } from "../lists.svelte";
   import { canLocate, here as computerHere } from "../here";
   import { radio } from "../radio.svelte";
@@ -19,7 +20,13 @@
   let mapError = $state("");
   let wpNote = $state("");
   let now = $state(Date.now());
+  let confirmClear = $state(false);
   const connected = $derived(radio.phase === "connected");
+
+  function clearBeaconLog() {
+    confirmClear = false;
+    void beaconlog.clear();
+  }
   const WP_KEY = "ferrite.map.waypoints";
   let showWp = $state((() => {
     try {
@@ -176,6 +183,14 @@
 </script>
 
 <div class="pg">
+  <div class="pg-bar" role="toolbar" aria-label="Beacon log">
+    <div class="grp">
+      <button class="btn" disabled={!connected || !!beaconlog.busy} title="Read the radio's beacon history and save it as a GPX track" onclick={() => beaconlog.exportGpx()}>Export GPX</button>
+      <button class="btn danger" disabled={!connected || !!beaconlog.busy} title="Clear the beacon history on the radio (asks first)" onclick={() => (confirmClear = true)}>Clear…</button>
+    </div>
+    <span class="dim">{beaconlog.busy || beaconlog.notice}</span>
+  </div>
+  {#if beaconlog.error}<p class="problem" role="alert">{beaconlog.error}</p>{/if}
   <div class="pg-status" aria-live="polite" data-status>
     {#if aprs.busy}
       <span>{aprs.busy}…</span>
@@ -198,7 +213,28 @@
   <div class="map" bind:this={el} data-map={L ? "ready" : "loading"} data-markers={placed.length + (aprs.me ? 1 : 0)} data-waypoints={wps.length} aria-label="Map of heard stations"></div>
 </div>
 
+{#if confirmClear}
+  <div class="overlay" role="presentation">
+    <div class="dialog card" role="dialog" aria-modal="true" aria-labelledby="beacon-clear-title">
+      <h2 id="beacon-clear-title">Clear beacon log</h2>
+      <p>Clear every beacon record the radio holds? This cannot be undone.</p>
+      <div class="actions">
+        <button class="btn" onclick={() => (confirmClear = false)}>Cancel</button>
+        <button class="btn danger" disabled={!connected || !!beaconlog.busy} onclick={clearBeaconLog}>Confirm</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 <style>
+  .problem { margin: 10px 0 0; padding: 6px 10px; border: 1px solid var(--red); border-radius: 6px; color: var(--red); }
+  .btn.danger { color: var(--red); }
+  .btn.danger:hover { border-color: var(--red); }
+  .overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.55); display: grid; place-items: center; z-index: 30; padding: 16px; }
+  .dialog { width: min(460px, 100%); display: flex; flex-direction: column; gap: 8px; }
+  .dialog h2 { margin: 0; font-size: 16px; }
+  .dialog p { margin: 0; }
+  .actions { display: flex; gap: 10px; justify-content: flex-end; }
   .map {
     height: calc(100vh - 170px);
     min-height: 360px;

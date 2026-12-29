@@ -164,7 +164,7 @@ pub fn protocol() -> String {
         "what": { "SETTINGS": what::SETTINGS, "CHANNEL": what::CHANNEL, "ZONE": what::ZONE, "PRESET": what::PRESET, "APRS": what::APRS, "POSITION": what::POSITION,
                   "QUICK": what::QUICK, "WAYPOINT": what::WAYPOINT, "DTMF": what::DTMF, "PRESET_SKIPS": what::PRESET_SKIPS,
                   "SAT": what::SAT, "SAT_INFO": what::SAT_INFO, "RADIO": what::RADIO, "ACARS_OWN": what::ACARS_OWN,
-                  "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG, "FTX_LOG": what::FTX_LOG,
+                  "FTX_QSO": what::FTX_QSO, "FT8_CFG": what::FT8_CFG, "FTX_LOG": what::FTX_LOG, "BEACON_LOG": what::BEACON_LOG,
                   "NAME_POOL": ferrite_console_core::names::WHAT_NAME_POOL, "FONT_PACK": ferrite_console_core::names::WHAT_FONT_PACK,
                   "NAME_MARK": ferrite_console_core::names::WHAT_NAME_MARK },
         "limits": { "channels": channels::MAX_CHANNELS, "zones": ferrite_console_core::radioside::MAX_ZONES, "zoneCap": channels::ZONE_CAP,

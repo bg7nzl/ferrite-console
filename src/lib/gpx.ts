@@ -42,3 +42,17 @@ export function toGpx(points: GpxPoint[], creator = "Cementite Console"): string
   const wpts = points.map((p) => `  <wpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}"><name>${escape(p.name)}</name></wpt>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="${escape(creator)}" xmlns="http://www.topografix.com/GPX/1/1">\n${wpts.join("\n")}\n</gpx>\n`;
 }
+
+export type TrackPoint = { time: number; lat: number; lon: number };
+
+/** A track as a GPX 1.1 file, its points in the order given. */
+export function toTrackGpx(points: TrackPoint[], name = "Beacon log", creator = "Cementite Console"): string {
+  const pts = points.map(
+    (p) => `      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}"><time>${new Date(p.time).toISOString()}</time></trkpt>`,
+  );
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<gpx version="1.1" creator="${escape(creator)}" xmlns="http://www.topografix.com/GPX/1/1">\n` +
+    `  <trk>\n    <name>${escape(name)}</name>\n    <trkseg>\n${pts.join("\n")}\n    </trkseg>\n  </trk>\n</gpx>\n`
+  );
+}

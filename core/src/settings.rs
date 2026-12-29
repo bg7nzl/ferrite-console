@@ -29,7 +29,6 @@ use ferrite_app::Screen;
 use ferrite_core::keys::Key;
 use ferrite_core::link::{msg, what};
 use ferrite_core::msg::Device;
-use ferrite_ui::text::Buf;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -329,11 +328,20 @@ pub(crate) fn leaves() -> Vec<(Vec<u8>, &'static str, String, &'static str)> {
     out
 }
 
-/// A group's name as its screen heads itself.
+/// A group's name as its screen heads itself: a host-side copy of ferrite-app's menu group titles (`GROUPS[...].0`).
 fn group_name(g: u8) -> String {
-    let mut b = Buf::<32>::new();
-    Dest::Group(g).heading(&mut b);
-    String::from_utf8_lossy(b.as_bytes()).into_owned()
+    const NAMES: [&str; 9] = [
+        "Watch and scan",
+        "Channels",
+        "Tools",
+        "Digital Modes",
+        "APRS",
+        "GPS and time",
+        "Display, sound, power",
+        "Transmit",
+        "System",
+    ];
+    NAMES[g.clamp(1, 9) as usize - 1].to_string()
 }
 
 /// The values of the settings no record carries (by id, "0 5 6 4"), as the terminal's `dump` writes them.

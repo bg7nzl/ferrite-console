@@ -106,7 +106,7 @@ export type Protocol = {
     ERR_CRC: number;
     ERR_ABORTED: number;
   };
-  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "FTX_QSO" | "FT8_CFG" | "FTX_LOG" | "NAME_POOL" | "FONT_PACK" | "NAME_MARK", number>;
+  what: Record<"SETTINGS" | "CHANNEL" | "ZONE" | "PRESET" | "APRS" | "POSITION" | "QUICK" | "WAYPOINT" | "DTMF" | "PRESET_SKIPS" | "SAT" | "SAT_INFO" | "RADIO" | "ACARS_OWN" | "FTX_QSO" | "FT8_CFG" | "FTX_LOG" | "BEACON_LOG" | "NAME_POOL" | "FONT_PACK" | "NAME_MARK", number>;
   /** The link protocol this Console speaks (decision 385: 1 until Ferrite 0.9; a radio on another is only updated). */
   protocol: number;
   /** LINK-35.2: HELLO's capability bits (only what differs by build or session). */
