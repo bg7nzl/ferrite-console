@@ -27,11 +27,16 @@ async function readHeld(link: Link): Promise<number> {
   return new DataView(rec.buffer, rec.byteOffset, rec.byteLength).getUint16(0, true);
 }
 
-/** Every decodable record, oldest first. */
-async function readPoints(link: Link, progress?: (got: number, held: number) => void): Promise<BeaconPoint[]> {
+/** Decodable records, oldest first; with a limit, only the newest `limit` records (records read from index 0 are newest first). */
+async function readPoints(
+  link: Link,
+  limit: number | null = null,
+  progress?: (got: number, held: number) => void,
+): Promise<BeaconPoint[]> {
   const held = await readHeld(link);
+  const end = limit === null ? held : Math.min(limit, held);
   progress?.(0, held);
-  const map = await link.readMany(P.what.BEACON_LOG, 0, held, (_, got) => progress?.(got, held));
+  const map = await link.readMany(P.what.BEACON_LOG, 0, end, (_, got) => progress?.(got, held));
   const points: BeaconPoint[] = [];
   for (const rec of map.values()) {
     const p = decodeBeacon(rec);
@@ -45,6 +50,28 @@ class BeaconLog {
   busy = $state("");
   error = $state("");
   notice = $state("");
+  recent = $state<BeaconPoint[]>([]);
+
+  async loadRecent(n: number) {
+    const link = radio.connectedLink;
+    if (!link || this.busy) return;
+    this.error = "";
+    this.notice = "";
+    this.busy = "Reading recent beacons";
+    try {
+      this.recent = await readPoints(link, n);
+    } catch (e) {
+      this.error = linkError(e);
+    } finally {
+      this.busy = "";
+    }
+  }
+
+  forget() {
+    this.recent = [];
+    this.error = "";
+    this.notice = "";
+  }
 
   async exportGpx() {
     const link = radio.connectedLink;
@@ -63,7 +90,7 @@ class BeaconLog {
         `beacon-log-${stamp}.gpx`,
         async () => {
           this.busy = "Reading beacon log";
-          const points = await readPoints(link, (got, held) => (this.busy = `Reading beacon log: ${got} / ${held}`));
+          const points = await readPoints(link, null, (got, held) => (this.busy = `Reading beacon log: ${got} / ${held}`));
           count = points.length;
           return new Blob([toTrackGpx(points)], { type: "application/gpx+xml" });
         },
@@ -98,6 +125,7 @@ class BeaconLog {
         this.busy = `Clearing beacon log: ${held} left`;
         await sleep(CLEAR_POLL_MS);
       }
+      this.recent = [];
       this.notice = "Beacon log cleared.";
     } catch (e) {
       this.error = linkError(e);

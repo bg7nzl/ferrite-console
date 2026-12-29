@@ -5,6 +5,7 @@
   // own position, or the browser's location when the radio has none (asked once; refused or unavailable falls back
   // to the stations). The radio's waypoints (GPS-10, as APRS › Waypoints holds them, unwritten edits too) are a layer
   // of their own, switched on and off here (remembered on this computer).
+  import { untrack } from "svelte";
   import { aprs, ago, compass, distance, distText } from "../aprs.svelte";
   import { beaconlog } from "../beaconlog.svelte";
   import { degrees, SOURCE_WORDS, waypoints } from "../lists.svelte";
@@ -45,6 +46,47 @@
   $effect(() => {
     if (connected && waypoints.ready) waypoints.ensure();
   });
+  const TRACK_KEY = "ferrite.map.beacontrack";
+  const POINTS_KEY = "ferrite.map.beaconpoints";
+  const POINT_COUNTS = [20, 50, 100, 200, 500];
+  let showTrack = $state((() => {
+    try {
+      return localStorage.getItem(TRACK_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  })());
+  let trackN = $state((() => {
+    try {
+      const n = Number(localStorage.getItem(POINTS_KEY));
+      return POINT_COUNTS.includes(n) ? n : 100;
+    } catch {
+      return 100;
+    }
+  })());
+  $effect(() => {
+    try {
+      localStorage.setItem(TRACK_KEY, showTrack ? "on" : "off");
+    } catch {
+      /* storage blocked: on for this visit */
+    }
+  });
+  $effect(() => {
+    try {
+      localStorage.setItem(POINTS_KEY, String(trackN));
+    } catch {
+      /* storage blocked: 100 for this visit */
+    }
+  });
+  $effect(() => {
+    if (!radio.connectedLink || !showTrack) untrack(() => beaconlog.forget());
+  });
+  $effect(() => {
+    const link = radio.connectedLink;
+    const n = trackN;
+    if (link && showTrack) untrack(() => void beaconlog.loadRecent(n));
+  });
+  const track = $derived(showTrack ? beaconlog.recent : []);
   const wps = $derived(showWp ? waypoints.items : []);
   const wpFocus = $derived(route.params.get("wp"));
 
@@ -106,6 +148,17 @@
     for (const x of layers) x.remove();
     layers = [];
     const pts: [number, number][] = [];
+    // The radio's recent beacons, oldest first: the track line, then a dot at each point, under the other markers.
+    const trackPts: [number, number][] = track.map((p) => [p.lat, p.lon]);
+    for (const ll of trackPts) pts.push(ll);
+    if (trackPts.length > 1) {
+      layers.push(l.polyline(trackPts, { color: "#d02090", weight: 3, opacity: 0.8, className: "aprs-track-line" }).addTo(m));
+    }
+    for (const ll of trackPts) {
+      layers.push(
+        l.circleMarker(ll, { radius: 3, color: "#d02090", weight: 1, fillColor: "#d02090", fillOpacity: 0.8, className: "aprs-track-point" }).addTo(m),
+      );
+    }
     for (const s of placed) {
       const ll: [number, number] = [s.lat!, s.lon!];
       pts.push(ll);
@@ -166,15 +219,17 @@
       }
       layers.push(mk);
     }
-    // Fit once per kind of view: the focus (a station, a place) or everything.
+    // Fit once per kind of view: the focus (a station, a place), the track, or everything.
     const you: [number, number] | null = aprs.me ? [aprs.me.lat, aprs.me.lon] : here;
-    const key = `${focus ?? ""}|${at?.join(",") ?? ""}|${wpAt?.join(",") ?? ""}|${you ? "you" : pts.length > 0}`;
+    const trackFit = showTrack && trackPts.length > 1 ? String(trackN) : "";
+    const key = `${focus ?? ""}|${at?.join(",") ?? ""}|${wpAt?.join(",") ?? ""}|${you ? "you" : pts.length > 0}|${trackFit}`;
     if (key !== fitted) {
       fitted = key;
       const f = focus ? placed.find((s) => s.call.toUpperCase() === focus) : null;
       if (wpAt) m.setView(wpAt, 13);
       else if (f) m.setView([f.lat!, f.lon!], 13);
       else if (at) m.setView(at, 13);
+      else if (showTrack && trackPts.length > 1) m.fitBounds(trackPts, { padding: [30, 30], maxZoom: 13 });
       else if (you) m.setView(you, 11);
       else if (pts.length > 1) m.fitBounds(pts, { padding: [30, 30], maxZoom: 13 });
       else if (pts.length === 1) m.setView(pts[0], 12);
@@ -187,6 +242,24 @@
     <div class="grp">
       <button class="btn" disabled={!connected || !!beaconlog.busy} title="Read the radio's beacon history and save it as a GPX track" onclick={() => beaconlog.exportGpx()}>Export GPX</button>
       <button class="btn danger" disabled={!connected || !!beaconlog.busy} title="Clear the beacon history on the radio (asks first)" onclick={() => (confirmClear = true)}>Clear…</button>
+    </div>
+    <div class="grp">
+      <label class="track-toggle" title="Show the radio's recent beacon positions and the track between them">
+        <input type="checkbox" bind:checked={showTrack} aria-label="Show beacon track" />
+        Track
+      </label>
+      <label class="track-n">
+        Points
+        <select bind:value={trackN} disabled={!connected || !!beaconlog.busy} aria-label="Recent beacon points">
+          {#each POINT_COUNTS as n}<option value={n}>{n}</option>{/each}
+        </select>
+      </label>
+      <button
+        class="btn"
+        disabled={!connected || !!beaconlog.busy}
+        title="Read the most recent beacon positions from the radio"
+        onclick={() => beaconlog.loadRecent(trackN)}>Refresh</button
+      >
     </div>
     <span class="dim">{beaconlog.busy || beaconlog.notice}</span>
   </div>
@@ -210,7 +283,7 @@
   </div>
   {#if mapError}<div class="pg-banner warn">{mapError}</div>{/if}
   {#if aprs.error}<div class="pg-banner">{aprs.error}</div>{/if}
-  <div class="map" bind:this={el} data-map={L ? "ready" : "loading"} data-markers={placed.length + (aprs.me ? 1 : 0)} data-waypoints={wps.length} aria-label="Map of heard stations"></div>
+  <div class="map" bind:this={el} data-map={L ? "ready" : "loading"} data-markers={placed.length + (aprs.me ? 1 : 0)} data-waypoints={wps.length} data-track={track.length} aria-label="Map of heard stations"></div>
 </div>
 
 {#if confirmClear}
@@ -272,6 +345,17 @@
     gap: 6px;
     margin-left: auto;
     cursor: pointer;
+  }
+  .track-toggle,
+  .track-n {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .track-toggle input {
+    height: auto;
+    padding: 0;
   }
   .map :global(.leaflet-popup-content) {
     font: 12px/1.4 "JetBrains Mono", monospace;
