@@ -349,6 +349,12 @@ pub fn parse(json: &str) -> Result<Parsed, String> {
     Ok(Parsed { built, built_text: f.built, licence: f.licence, attribution: f.attribution, sats, skipped })
 }
 
+/// R2: a satellite the APRS binding can use: at least one 2 m simplex APRS transponder (`kind` APRS, `up == down`,
+/// 144-148 MHz). TpRow's frequencies are Hz; any other band, cross-band or receive-only APRS is not qualified.
+pub fn aprs_ok(r: &Row) -> bool {
+    r.tps.iter().any(|t| t.kind == "APRS" && t.up == t.down && (144_000_000..=148_000_000).contains(&t.down))
+}
+
 /// A record the radio gave back, as a row (its name the radio's); None for one that doesn't read.
 pub fn held(rec: &[u8]) -> Option<Row> {
     let s = wire::decode(rec).ok()?;
@@ -809,6 +815,38 @@ mod tests {
         })
         .unwrap();
         assert_eq!(wire::decode(&r.record).unwrap().flags, Sat::SSTV0 << 1);
+    }
+
+    /// R2: the APRS binding's qualified satellites: only a 2 m simplex APRS transponder counts (not 70 cm, not
+    /// cross-band, not a receive-only APRS downlink, not another mode).
+    #[test]
+    fn aprs_qualified_2m_simplex_only() {
+        let tp = |kind: &'static str, up: u64, down: u64| TpRow {
+            desc: String::new(),
+            kind,
+            up,
+            down,
+            tone: String::new(),
+            arm: String::new(),
+        };
+        let row = |tps: Vec<TpRow>| Row {
+            id: 1,
+            name: "X".into(),
+            short: "X".into(),
+            status: "active",
+            epoch: 0,
+            tps,
+            dropped: 0,
+            record: Vec::new(),
+        };
+        assert!(aprs_ok(&row(vec![tp("APRS", 145_825_000, 145_825_000)])), "ISS 2 m simplex");
+        assert!(aprs_ok(&row(vec![tp("APRS", 144_000_000, 144_000_000)])), "the 2 m edge");
+        assert!(aprs_ok(&row(vec![tp("Voice", 145_500_000, 145_500_000), tp("APRS", 148_000_000, 148_000_000)])));
+        assert!(!aprs_ok(&row(vec![tp("APRS", 437_825_000, 437_825_000)])), "70 cm AFSK");
+        assert!(!aprs_ok(&row(vec![tp("APRS", 145_875_000, 145_825_000)])), "cross-band");
+        assert!(!aprs_ok(&row(vec![tp("APRS", 0, 145_825_000)])), "receive-only APRS");
+        assert!(!aprs_ok(&row(vec![tp("Voice", 145_825_000, 145_825_000)])), "not APRS");
+        assert!(!aprs_ok(&row(vec![tp("APRS", 148_010_000, 148_010_000)])), "outside 2 m");
     }
 
     /// SAT-21: a connect writes the list when the radio's set isn't the list's or the list is newer, once a day.

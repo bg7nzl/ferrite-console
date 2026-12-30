@@ -60,6 +60,12 @@ fn probes() -> [Vec<u8>; 2] {
     b[END..END + 3].copy_from_slice(&[2, 3, 1]);
     b[ferrite_app::link::APRS_REPLY_AT] = 1; // auto reply on (APRS-57, 0.8.2)
     b[ferrite_app::link::APRS_TEXT_AT] = 3; // the beacon text every 8th beacon (APRS-50.1, 0.8.5)
+    // R2, LINK-43: the satellite binding, ISS on 145.825 MHz (10 Hz units), custom satellite path.
+    b[ferrite_app::link::APRS_SAT_ID..ferrite_app::link::APRS_SAT_ID + 4].copy_from_slice(&25_544u32.to_le_bytes());
+    b[ferrite_app::link::APRS_SAT_DOWN..ferrite_app::link::APRS_SAT_DOWN + 4].copy_from_slice(&14_582_500u32.to_le_bytes());
+    b[ferrite_app::link::APRS_SAT_UP..ferrite_app::link::APRS_SAT_UP + 4].copy_from_slice(&14_582_500u32.to_le_bytes());
+    b[ferrite_app::link::APRS_SAT_PATH] = ferrite_app::aprs::PATH_CUSTOM;
+    b[ferrite_app::link::APRS_SAT_CUSTOM..ferrite_app::link::APRS_SAT_CUSTOM + 7].copy_from_slice(b"WIDE2-2");
     [a, b]
 }
 
@@ -81,7 +87,9 @@ fn in_record(sc: &mut Scratch, s: &Settings) -> Vec<Leaf> {
         sc.aprs = Some(b.clone());
         sc.load(&s);
         let vb = sc.get(&p, name);
-        if !va.page && va.value != vb.value {
+        // R2: 0 5 4 4 Sat name follows the record by its changed dot too: the scratch radio has no satellite
+        // table (NoData), so a bound satellite still shows Off there, with the dot.
+        if !va.page && (va.value != vb.value || va.changed != vb.changed) {
             out.push((p, va.value));
         }
     }
@@ -195,7 +203,7 @@ pub fn view(settings_rec: &[u8], rec: &[u8], ex: &Extras) -> View {
     })
 }
 
-/// APRS-57: auto reply's page (MENU 0 5 9 9) beyond its on/off row: who it answers, the delay and the reply,
+/// APRS-57: auto reply's page (MENU 0 5 9 7) beyond its on/off row: who it answers, the delay and the reply,
 /// from the record's end (0.8.2). Their ids aren't menu numbers: `reply.to`, `reply.delay`, `reply.text`.
 fn reply_items(rec: &[u8]) -> Vec<Item> {
     use ferrite_app::aprs::{REPLY_DELAY_NAMES, REPLY_TO_LEN};
@@ -209,7 +217,7 @@ fn reply_items(rec: &[u8]) -> Vec<Item> {
     let reply = text(&rec[at + 1 + REPLY_TO_LEN..]);
     let item = |id: &str, name: &str, help: &str, value: String, changed: bool, kind: Kind, choices: Vec<String>, hint: &str| Item {
         id: id.into(),
-        path: "0 5 9 9".into(),
+        path: "0 5 9 7".into(),
         name: name.into(),
         sub: "Auto reply".into(),
         help: help.into(),
@@ -405,7 +413,8 @@ pub fn plan(settings_rec: &[u8], base: &[u8], base_ex: &Extras, want: &[u8], wan
     let mut cmds = Vec::new();
     let problem = |e: String| Problem { what: "aprs".into(), number: 0, error: e };
     if base.len() != RECORD_LEN || want.len() != RECORD_LEN {
-        problems.push(problem(format!("the APRS record is {} bytes here, {RECORD_LEN} in this Console", want.len())));
+        let n = if base.len() != RECORD_LEN { base.len() } else { want.len() };
+        problems.push(problem(format!("the APRS record is {n} bytes here, {RECORD_LEN} in this Console")));
     } else if !changes.is_empty() {
         if base != want {
             ops.push(Op {
@@ -451,10 +460,11 @@ pub fn plan(settings_rec: &[u8], base: &[u8], base_ex: &Extras, want: &[u8], wan
 }
 
 /// The APRS record's fields (LINK-43, as `aprs_record` puts them): the frequency, the texts (custom path, comment,
-/// auto reply's pattern and reply) whole, every other byte on its own (LINK-21.1).
+/// auto reply's pattern and reply, satellite custom path), the satellite binding numbers whole, every other byte on
+/// its own (LINK-21.1).
 fn fields() -> Vec<crate::merge::Field> {
     use ferrite_app::aprs::{COMMENT_LEN, CUSTOM_LEN, REPLY_TEXT_LEN, REPLY_TO_LEN};
-    use ferrite_app::link::APRS_REPLY_AT;
+    use ferrite_app::link::{APRS_REPLY_AT, APRS_SAT_CUSTOM, APRS_SAT_DOWN, APRS_SAT_ID, APRS_SAT_PATH, APRS_SAT_UP};
     let f = |at, len| crate::merge::Field { at, len, bits: false };
     let comment = APRS_REPLY_AT - 3 - COMMENT_LEN;
     vec![
@@ -463,7 +473,27 @@ fn fields() -> Vec<crate::merge::Field> {
         f(comment, COMMENT_LEN),
         f(APRS_REPLY_AT + 1, REPLY_TO_LEN),
         f(APRS_REPLY_AT + 1 + REPLY_TO_LEN, REPLY_TEXT_LEN),
+        f(APRS_SAT_ID, 4),
+        f(APRS_SAT_DOWN, 4),
+        f(APRS_SAT_UP, 4),
+        f(APRS_SAT_PATH, 1),
+        f(APRS_SAT_CUSTOM, CUSTOM_LEN),
     ]
+}
+
+/// R2, LINK-43: the satellite binding's NORAD id in an APRS record (0 = Off; 0 for a shorter record).
+pub fn sat_id(rec: &[u8]) -> u32 {
+    let at = ferrite_app::link::APRS_SAT_ID;
+    match rec.get(at..at + 4) {
+        Some(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        None => 0,
+    }
+}
+
+/// R2: the terminal command that binds satellite `id` (0 = Off): the radio reads its own satellite table and
+/// writes the frequency snapshot into the APRS record.
+pub fn sat_set_command(id: u32) -> String {
+    format!("set 0 5 4 4 {id}")
 }
 
 /// LINK-21.1: the write's record and values: the edits put on the radio's APRS record as it is now, as Radio
@@ -543,6 +573,15 @@ pub fn restore(text: &str) -> Result<(Vec<u8>, Backup), String> {
     // A backup from before message retries (0.9.5 and older): four, the default (APRS-13.6).
     if rec.len() == ferrite_app::link::APRS_RETRIES_AT {
         rec.push(ferrite_app::aprs::RETRIES_DEFAULT);
+    }
+    // A backup from before the satellite binding (0.9.6 and older, the record ending at it): satellite off, sat
+    // path at its default (ARISS) and no sat custom (R2, LINK-43).
+    if rec.len() == ferrite_app::link::APRS_SAT_ID {
+        rec.extend_from_slice(&[0; 4]); // sat_id
+        rec.extend_from_slice(&[0; 4]); // sat_down
+        rec.extend_from_slice(&[0; 4]); // sat_up
+        rec.push(ferrite_app::aprs::PATH_SAT_DEFAULT); // ARISS (0 5 4 5's default)
+        rec.extend_from_slice(&[0; ferrite_app::aprs::CUSTOM_LEN]);
     }
     Ok((rec, b))
 }
@@ -632,35 +671,40 @@ mod tests {
         assert!(v.notes.is_empty(), "{:?}", v.notes);
         let ids: Vec<&str> = v.items.iter().map(|i| i.id.as_str()).collect();
         for id in [
-            "0 5 5 1", "0 5 6 1", "0 5 6 2", "0 5 6 3", "0 5 9 1", "0 5 9 2", "0 5 4", "0 5 7 1", "0 5 7 2",
-            "0 5 7 3",
+            "0 5 4 1", "0 5 4 2", "0 5 4 3", "0 5 4 4", "0 5 4 5", "0 5 4 6", "0 5 5 1", "0 5 6 1", "0 5 6 2",
+            "0 5 6 3", "0 5 9 1", "0 5 9 2", "0 5 7 1", "0 5 7 2", "0 5 7 3",
         ] {
             assert!(ids.contains(&id), "{id} in {ids:?}");
         }
         assert!(!ids.contains(&"0 5 3"), "APRS mode is the settings record's");
+        assert!(!ids.contains(&"0 5 9 9"), "auto reply is 0 5 9 7 now");
         assert_eq!(item(&v, "0 5 6 3").kind, Kind::Pick);
         assert!(item(&v, "0 5 5 1").choices[0].starts_with("0 "), "SSIDs from 0: {:?}", item(&v, "0 5 5 1").choices);
         assert!(item(&v, "0 5 6 3").choices.contains(&"High".to_string()));
-        assert_eq!(item(&v, "0 5 4").kind, Kind::Text);
-        assert_eq!(item(&v, "0 5 9 2").kind, Kind::Text);
+        assert_eq!(item(&v, "0 5 4 1").kind, Kind::Text);
+        assert_eq!(item(&v, "0 5 4 2").kind, Kind::Pick);
+        assert_eq!(item(&v, "0 5 4 3").kind, Kind::Text);
+        assert_eq!(item(&v, "0 5 4 4").kind, Kind::Text);
+        assert_eq!(item(&v, "0 5 4 5").kind, Kind::Pick);
+        assert_eq!(item(&v, "0 5 4 6").kind, Kind::Text);
     }
 
-    /// APRS-57, LINK-43: auto reply on this page: its on/off row (MENU 0 5 9 9, from the record) and its page's
+    /// APRS-57, LINK-43: auto reply on this page: its on/off row (MENU 0 5 9 7, from the record) and its page's
     /// three values; each changes through ferrite's own checks, a bad one refused with the radio's reason.
     #[test]
     fn auto_reply() {
         let srec = record_of(&Settings::DEFAULT);
         let rec = default_record();
         let v = view(&srec, &rec);
-        assert_eq!(item(&v, "0 5 9 9").value, "Off");
+        assert_eq!(item(&v, "0 5 9 7").value, "Off");
         assert_eq!((item(&v, "reply.to").value.as_str(), item(&v, "reply.delay").value.as_str(), item(&v, "reply.text").value.as_str()), ("*", "10 s", ""));
         assert_eq!(item(&v, "reply.delay").choices, ["10 s", "30 s", "1 min", "2 min"]);
-        let r = set(&srec, &rec, "0 5 9 9", "On").unwrap();
+        let r = set(&srec, &rec, "0 5 9 7", "On").unwrap();
         let r = set(&srec, &r, "reply.to", "ve7*").unwrap();
         let r = set(&srec, &r, "reply.delay", "1 min").unwrap();
         let r = set(&srec, &r, "reply.text", "Away, back at 5").unwrap();
         let v = view(&srec, &r);
-        assert_eq!(item(&v, "0 5 9 9").value, "On");
+        assert_eq!(item(&v, "0 5 9 7").value, "On");
         assert_eq!((item(&v, "reply.to").value.as_str(), item(&v, "reply.delay").value.as_str(), item(&v, "reply.text").value.as_str()), ("VE7*", "1 min", "Away, back at 5"));
         assert!(item(&v, "reply.to").changed && item(&v, "reply.text").changed);
         assert!(set(&srec, &r, "reply.to", "VE7/ABC").unwrap_err().contains("auto reply"), "the radio's reason");
@@ -717,9 +761,9 @@ mod tests {
         });
         let r3 = r3.unwrap();
         assert!(item(&view(&srec, &r3), "0 5 5 1").value.starts_with('9'));
-        assert!(set(&srec, &r3, "0 5 4", "500").is_err(), "outside 64-300 MHz");
-        let r4 = set(&srec, &r3, "0 5 9 2", "WIDE2-2").unwrap();
-        assert!(set(&srec, &r4, "0 5 9 2", "not a path at all").is_err());
+        assert!(set(&srec, &r3, "0 5 4 1", "500").is_err(), "outside 64-300 MHz");
+        let r4 = set(&srec, &r3, "0 5 4 3", "WIDE2-2").unwrap();
+        assert!(set(&srec, &r4, "0 5 4 3", "not a path at all").is_err());
         let p = plan(&srec, &rec, &r4);
         assert!(p.problems.is_empty(), "{:?}", p.problems);
         assert!(p.changes.len() >= 3, "{:?}", p.changes);
@@ -763,12 +807,12 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "0 5 4", "0 5 5 1", "0 5 5 2", "0 5 5 3", "0 5 5 6", "0 5 5 7", "0 5 6 1", "0 5 6 2", "0 5 6 3",
-                "0 5 6 4", "0 5 6 5", "0 5 7 1", "0 5 7 2", "0 5 7 3", "0 5 9 1", "0 5 9 2", "0 5 9 3", "0 5 9 4", "0 5 9 5", "0 5 9 9", "reply.to", "reply.delay", "reply.text",
-                "retries"
+                "0 5 4 1", "0 5 4 2", "0 5 4 3", "0 5 4 4", "0 5 4 5", "0 5 4 6", "0 5 5 1", "0 5 5 2", "0 5 5 3",
+                "0 5 5 6", "0 5 5 7", "0 5 6 1", "0 5 6 2", "0 5 6 3", "0 5 6 4", "0 5 6 5", "0 5 7 1", "0 5 7 2",
+                "0 5 7 3", "0 5 9 1", "0 5 9 2", "0 5 9 3", "0 5 9 7", "reply.to", "reply.delay", "reply.text", "retries"
             ]
         );
-        assert_eq!(v.elsewhere.iter().filter(|e| e.starts_with("0 5 9 7")).count(), 1, "{:?}", v.elsewhere);
+        assert_eq!(v.elsewhere.iter().filter(|e| e.starts_with("0 5 9 5")).count(), 1, "{:?}", v.elsewhere);
         let tel = item(&v, "0 5 6 4");
         assert_eq!((tel.kind, tel.value.as_str(), tel.choices.clone()), (Kind::Pick, "Off", vec!["Off".to_string(), "On".into()]));
         assert_eq!(item(&v, "0 5 5 3").kind, Kind::Text);
@@ -805,5 +849,107 @@ mod tests {
         // Back: the plan from what the radio holds now to the first read, the record alone.
         let p = super::plan(&srec, &r, &x, &rec, &ex);
         assert!(p.problems.is_empty() && p.cmds.is_empty(), "{:?} {:?}", p.problems, p.cmds);
+    }
+
+    /// R2, LINK-43: the new Freq/path items: Sat path and Sat custom path change through ferrite's checks;
+    /// Sat name is a typed NORAD id in the core (the page's dropdown supplies the radio's qualified satellites),
+    /// and the scratch radio has no satellite table, so a non-zero id is refused there and 0 clears.
+    #[test]
+    fn satellite_binding_settings() {
+        let srec = record_of(&Settings::DEFAULT);
+        let rec = default_record();
+        assert_eq!(RECORD_LEN, 158);
+        let v = view(&srec, &rec);
+        let sat = item(&v, "0 5 4 4");
+        assert_eq!((sat.kind, sat.value.as_str(), sat.changed), (Kind::Text, "Off", false));
+        assert!(sat.hint.contains("NORAD"), "{}", sat.hint);
+        let r = set(&srec, &rec, "0 5 4 5", "APRSAT").unwrap();
+        assert_eq!(item(&view(&srec, &r), "0 5 4 5").value, "APRSAT");
+        let r = set(&srec, &r, "0 5 4 6", "WIDE2-2").unwrap();
+        let v = view(&srec, &r);
+        assert_eq!((item(&v, "0 5 4 5").value.as_str(), item(&v, "0 5 4 6").value.as_str()), ("WIDE2-2", "WIDE2-2"));
+        assert!(set(&srec, &r, "0 5 4 6", "not a path at all").is_err());
+        let r = set(&srec, &r, "0 5 4 5", "ARISS").unwrap();
+        assert_eq!(item(&view(&srec, &r), "0 5 4 5").value, "ARISS");
+        let r = set(&srec, &r, "0 5 4 4", "0").unwrap();
+        assert_eq!(super::sat_id(&r), 0);
+        let e = set(&srec, &r, "0 5 4 4", "25544").unwrap_err();
+        assert!(e.contains("no satellite with that NORAD id"), "{e}");
+        // 0 5 4 4 is in the APRS record: the probe's changed dot finds it even with no satellite table.
+        assert!(in_record_contains("0 5 4 4"));
+        assert!(in_record_contains("0 5 4 2"));
+        assert!(in_record_contains("0 5 4 3"));
+        assert!(in_record_contains("0 5 4 5"));
+        assert!(in_record_contains("0 5 4 6"));
+    }
+
+    fn in_record_contains(id: &str) -> bool {
+        let p = parse_path(id).unwrap();
+        super::record_paths().contains(&p)
+    }
+
+    /// R2: Console's dedicated write: `set 0 5 4 4 <NORAD id>` (or 0 for Off) is built by the core; the radio
+    /// takes it through its own satellite table, writes the nominal snapshot into the APRS record, and Console
+    /// reads the record back.
+    #[test]
+    fn satellite_set_command_and_readback() {
+        use ferrite_core::sat::{data::Live, Kind, List, Sat, Transponder};
+        let tp = |up: u32, down: u32| Transponder { up, down, kind: Kind::Aprs, ..Default::default() };
+        let name = |n: &[u8]| {
+            let mut b = [0u8; 16];
+            b[..n.len()].copy_from_slice(n);
+            b
+        };
+        let f = ferrite_core::freq::mhz(145) + 82_500;
+        let sats = [
+            Sat { id: 25_544, name: name(b"ISS"), tps: [tp(f, f), Default::default(), Default::default(), Default::default(), Default::default()], ntp: 1, ..Default::default() },
+            Sat { id: 11_111, name: name(b"UHF-APRS"), tps: [tp(43_782_500, 43_782_500), Default::default(), Default::default(), Default::default(), Default::default()], ntp: 1, ..Default::default() },
+            Sat { id: 22_222, name: name(b"CROSS"), tps: [tp(f + 50_000, f), Default::default(), Default::default(), Default::default(), Default::default()], ntp: 1, ..Default::default() },
+        ];
+        let sats: &'static [Sat] = Box::leak(Box::new(sats));
+        let d: &'static mut dyn ferrite_core::sat::data::SatData =
+            Box::leak(Box::new(Live::new(List(sats))));
+        let mut rs = RadioSide::new();
+        rs.app.sat_attach(d);
+        assert_eq!(super::sat_set_command(25_544), "set 0 5 4 4 25544");
+        assert_eq!(super::sat_set_command(0), "set 0 5 4 4 0");
+        let rec = ask_read(&mut rs);
+        assert_eq!(super::sat_id(&rec), 0);
+        let (st, rest) = rs.ask(msg::CMD, super::sat_set_command(25_544).as_bytes());
+        assert_eq!(st, 0, "{}", String::from_utf8_lossy(&rest));
+        let rec = ask_read(&mut rs);
+        assert_eq!(super::sat_id(&rec), 25_544);
+        use ferrite_app::link::{APRS_SAT_DOWN, APRS_SAT_UP};
+        let down = u32::from_le_bytes(rec[APRS_SAT_DOWN..APRS_SAT_DOWN + 4].try_into().unwrap());
+        let up = u32::from_le_bytes(rec[APRS_SAT_UP..APRS_SAT_UP + 4].try_into().unwrap());
+        assert_eq!((down, up), (14_582_500, 14_582_500), "the radio wrote the snapshot");
+        // Unqualified (UHF or cross-band) ids are refused by the radio and change nothing.
+        for id in [11_111u32, 22_222, 99_999] {
+            let (st, _) = rs.ask(msg::CMD, super::sat_set_command(id).as_bytes());
+            assert_ne!(st, 0, "{id}");
+            assert_eq!(super::sat_id(&ask_read(&mut rs)), 25_544, "{id}");
+        }
+        let (st, rest) = rs.ask(msg::CMD, super::sat_set_command(0).as_bytes());
+        assert_eq!(st, 0, "{}", String::from_utf8_lossy(&rest));
+        let rec = ask_read(&mut rs);
+        assert_eq!(super::sat_id(&rec), 0);
+        let down = u32::from_le_bytes(rec[APRS_SAT_DOWN..APRS_SAT_DOWN + 4].try_into().unwrap());
+        assert_eq!(down, 0, "Off clears the snapshot");
+    }
+
+    /// R2, LINK-43: a 129-byte record (before the satellite binding) reads with its note and the satellite
+    /// defaults; a backup cut at message retries restores the whole 158-byte record with them.
+    #[test]
+    fn satellite_record_length_and_old_restore() {
+        let srec = record_of(&Settings::DEFAULT);
+        let rec = default_record();
+        let v = view(&srec, &rec[..ferrite_app::link::APRS_SAT_ID]);
+        assert!(v.notes.iter().any(|n| n.contains("129") && n.contains("158")), "{:?}", v.notes);
+        let old = backup(&srec, &rec[..ferrite_app::link::APRS_SAT_ID], "2026-12-01T00:00:00Z", BTreeMap::new());
+        let (back, _) = restore(&old).unwrap();
+        assert_eq!(back, rec, "satellite off, ARISS, no sat custom");
+        assert_eq!((super::sat_id(&back), back[ferrite_app::link::APRS_SAT_PATH], &back[ferrite_app::link::APRS_SAT_CUSTOM..]), (0, ferrite_app::aprs::PATH_SAT_DEFAULT, &[0u8; 16][..]));
+        let p = super::plan(&srec, &rec[..ferrite_app::link::APRS_SAT_ID], &ex0(), &rec, &ex0());
+        assert!(p.problems.iter().any(|x| x.error.contains("129") && x.error.contains("158")), "{:?}", p.problems);
     }
 }

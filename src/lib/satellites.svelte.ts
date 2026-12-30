@@ -10,6 +10,7 @@ import {
   P,
   loadCore,
   parsePlace,
+  satAprsOk,
   satHeld,
   satInfoOf,
   satInfoRecord,
@@ -446,3 +447,21 @@ class Satellites {
 }
 
 export const satellites = new Satellites();
+
+/** R2: the radio's loaded satellites (its order), and those with a 2 m simplex APRS transponder for APRS Settings'
+ * 0 5 4 4 dropdown. Reuses the satellite page's READ_MANY and core parsing/check; an older radio that refuses
+ * satellites gives empty lists (the dropdown then offers Off only). */
+export async function readAprsSatellites(link: Link): Promise<{ loaded: SatRow[]; qualified: SatRow[] }> {
+  await loadCore();
+  const recs = await link.readMany(P.what.SAT, 0, P.limits.sats);
+  const loaded: SatRow[] = [];
+  const qualified: SatRow[] = [];
+  for (const [i, r] of [...recs].sort((a, b) => a[0] - b[0])) {
+    if (!r.length || i >= P.limits.sats) continue;
+    const row = satHeld(r);
+    if (!row) continue;
+    loaded.push(row);
+    if (satAprsOk(r)) qualified.push(row);
+  }
+  return { loaded, qualified };
+}

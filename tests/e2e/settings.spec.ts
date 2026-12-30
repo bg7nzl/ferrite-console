@@ -84,7 +84,7 @@ test("read: the record as the radio's menu shows it", async ({}, info) => {
   // MENU 0 5's other settings are named, pointing at APRS Settings; Shared VHF in the radio's own words.
   await expect(page.getByRole("region", { name: "APRS" })).toContainText("On APRS Settings");
   await expect(page.getByRole("region", { name: "APRS" })).toContainText("Telemetry");
-  await expect(page.getByLabel("0 5 9 7 Shared VHF", { exact: true }).locator("option")).toHaveText(["APRS first", "A·B first"]);
+  await expect(page.getByLabel("0 5 9 5 Shared VHF", { exact: true }).locator("option")).toHaveText(["APRS first", "A·B first"]);
   // In neither record (the terminal's dump and set): Watch, Battery Save, the message sound.
   await expect(page.getByLabel("0 7 7 1 Battery Save", { exact: true })).toBeEnabled();
   await expect(page.getByLabel("0 1 1 Watch", { exact: true })).toBeEnabled();
@@ -150,19 +150,19 @@ test("a setting the settings record doesn't carry (Battery Save) with one it doe
   await readRadio();
   const v = await values();
   const bs = page.getByLabel("0 7 7 1 Battery Save", { exact: true });
-  const vhf = page.getByLabel("0 5 9 7 Shared VHF", { exact: true });
+  const vhf = page.getByLabel("0 5 9 5 Shared VHF", { exact: true });
   const bsTo = (await bs.locator("option").allTextContents()).find((o) => o !== v["0 7 7 1"])!;
-  const vhfTo = v["0 5 9 7"] === "APRS first" ? "A·B first" : "APRS first";
+  const vhfTo = v["0 5 9 5"] === "APRS first" ? "A·B first" : "APRS first";
   await bs.selectOption(bsTo);
   await vhf.selectOption(vhfTo);
   await expect(page.locator('[data-id="0 7 7 1"]')).toHaveClass(/changed/);
-  await expect(page.locator('[data-id="0 5 9 7"]')).toHaveClass(/changed/);
+  await expect(page.locator('[data-id="0 5 9 5"]')).toHaveClass(/changed/);
   const { path, file } = (await startWrite("settings-term-backup.ferrite"))!;
   expect(file.extras["0 7 7 1"]).toBe(v["0 7 7 1"]);
   const items = dialog().locator("li");
   await expect(items).toHaveCount(2);
   await expect(items.filter({ hasText: "0 7 7 1" }).locator("b")).toHaveText(bsTo);
-  await expect(items.filter({ hasText: "0 5 9 7" }).locator("b")).toHaveText(vhfTo);
+  await expect(items.filter({ hasText: "0 5 9 5" }).locator("b")).toHaveText(vhfTo);
   // Decision 347: Battery Save goes in the radio record (LINK-66), not as a set command.
   await expect(dialog()).not.toContainText("set command");
   await shot(page, info, "25-settings-term-diff");
@@ -170,7 +170,7 @@ test("a setting the settings record doesn't carry (Battery Save) with one it doe
   await commitWrite(2, false);
   // The editor holds the read back.
   const after = await values();
-  expect([after["0 7 7 1"], after["0 5 9 7"]]).toEqual([bsTo, vhfTo]);
+  expect([after["0 7 7 1"], after["0 5 9 5"]]).toEqual([bsTo, vhfTo]);
   // LINK-21.2: Put the radio back writes the kept read: its diff, then the write.
   await dialog().getByRole("button", { name: "Put the radio back" }).click();
   await expect(dialog().locator("li")).toHaveCount(2, { timeout: long() });
@@ -178,7 +178,7 @@ test("a setting the settings record doesn't carry (Battery Save) with one it doe
   backup = null;
   await readRadio();
   const back = await values();
-  expect([back["0 7 7 1"], back["0 5 9 7"]]).toEqual([v["0 7 7 1"], v["0 5 9 7"]]);
+  expect([back["0 7 7 1"], back["0 5 9 5"]]).toEqual([v["0 7 7 1"], v["0 5 9 5"]]);
   await page.getByRole("region", { name: "Display, sound, power" }).scrollIntoViewIfNeeded();
   await shot(page, info, "26-settings-term-restored");
 });

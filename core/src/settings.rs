@@ -1783,7 +1783,7 @@ mod tests {
         assert_eq!((call.kind, call.value.as_str()), (Kind::Text, "N0CALL"));
         // Not here: Dry TX (this power-on, not a setting), APRS Settings' (its record's and MENU 0 5's
         // terminal-backed ones).
-        for id in ["0 8 8 5", "0 5 5 1", "0 5 4", "0 5 6 4", "0 5 5 3"] {
+        for id in ["0 8 8 5", "0 5 5 1", "0 5 4 1", "0 5 6 4", "0 5 5 3"] {
             assert!(v.groups.iter().flat_map(|g| &g.items).all(|i| i.id != id), "{id}");
         }
         let aprs = &v.groups[3];
@@ -1795,7 +1795,7 @@ mod tests {
         assert!(watch.choices.contains(&"Off".to_string()));
         assert_eq!(item(&v, "0 7 7 1").kind, Kind::Pick);
         // WATCH-17.3's middle dot and TONE-5's degree sign as the radio writes them (the terminal's answers can't).
-        assert_eq!(item(&v, "0 5 9 7").choices, ["APRS first", "A\u{b7}B first"]);
+        assert_eq!(item(&v, "0 5 9 5").choices, ["APRS first", "A\u{b7}B first"]);
         assert!(item(&v, "0 8 8 3").choices.contains(&"120\u{b0}".to_string()));
         // CW ID is a choice before a callsign is set (the refusal comes at the change).
         let mut no_call = changed_radio();
@@ -2005,7 +2005,7 @@ mod tests {
         assert!(missing.is_empty(), "menu settings Console doesn't show: {missing:?}");
         // Shown from the settings record, not in the dump (not in `SETTINGS`: their own editors on the radio): the
         // fixed positions (`set` takes them typed), the callsign, Extend TX, the PIN
-        // lock's three and the region (LINK-5: read only here); auto reply's page (APRS-57: its own rows, MENU 0 5 9 9);
+        // lock's three and the region (LINK-5: read only here); auto reply's page (APRS-57: its own rows, MENU 0 5 9 7);
         // message retries (APRS-13.6: the Messages options' row).
         let extra: Vec<&String> = console.keys().filter(|id| !radio_list.contains_key(*id)).collect();
         assert_eq!(

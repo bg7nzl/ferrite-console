@@ -405,6 +405,8 @@ export const satMap = (record: Uint8Array, now: number, place: { lat: number; lo
   JSON.parse(wasm.sat_map(record, now, !!place, place?.lat ?? 0, place?.lon ?? 0));
 export const satsParse = (json: string): SatsFile => JSON.parse(wasm.sats_parse(json));
 export const satHeld = (rec: Uint8Array): SatRow | null => parsed(wasm.sat_held(rec));
+/** R2: whether a satellite record the radio gave back has a 2 m simplex APRS transponder (for 0 5 4 4). */
+export const satAprsOk = (rec: Uint8Array): boolean => wasm.sat_aprs_ok(rec);
 /** SAT-26: a satellite added in Console: a pasted TLE, an optional name for the radio, its transmitters as typed. */
 export type SatCustomTp = { desc: string; mode: "FM" | "APRS" | "SSTV"; down: string; up: string; tone: string };
 export type SatCustom = { tle: string; short: string; tps: SatCustomTp[] };
@@ -1106,6 +1108,10 @@ export const aprsRecordLen = () => wasm.aprs_record_len();
 export const aprsBackup = (settings: Uint8Array, record: Uint8Array, extras: Extras, saved: string, radio: Record<string, string>) =>
   wasm.aprs_backup(settings, record, js(extras), saved, js(radio));
 export const aprsRestore = (text: string): Restored => JSON.parse(wasm.aprs_restore(text));
+/** R2: the satellite binding's NORAD id in the APRS record (0 = Off). */
+export const aprsSatId = (record: Uint8Array): number => wasm.aprs_sat_id(record);
+/** R2: the terminal command that binds a satellite (0 = Off); the radio writes its own frequency snapshot. */
+export const aprsSatSetCommand = (id: number): string => wasm.aprs_sat_set_command(id);
 
 // Finish the update (LINK-59 – LINK-62, UPD-16): one layout's data to another; the translation, its writes and the
 // PC's copy are the core's (core/src/migrate.rs).

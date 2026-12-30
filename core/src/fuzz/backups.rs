@@ -273,8 +273,8 @@ fn aprs_backup_round_trip_and_older_lengths() {
                 let text = aprs_settings::backup(&[], &rec, &ex, SAVED, radio());
                 let (back, _) = aprs_settings::restore(&text).expect("own backup");
                 assert_eq!(back, rec);
-                use ferrite_app::link::{APRS_REPLY_AT, APRS_RETRIES_AT, APRS_TEXT_AT};
-                for cut in [APRS_REPLY_AT, APRS_TEXT_AT, APRS_RETRIES_AT] {
+                use ferrite_app::link::{APRS_REPLY_AT, APRS_RETRIES_AT, APRS_SAT_ID, APRS_TEXT_AT};
+                for cut in [APRS_REPLY_AT, APRS_TEXT_AT, APRS_RETRIES_AT, APRS_SAT_ID] {
                     let old = text.replace(&plan::hex(&rec), &plan::hex(&rec[..cut]));
                     let (back, _) = aprs_settings::restore(&old).expect("an older backup");
                     assert_eq!(back.len(), aprs_settings::RECORD_LEN, "cut at {cut}");

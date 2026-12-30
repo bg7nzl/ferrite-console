@@ -29,6 +29,12 @@
     return out;
   });
 
+  /** R2: 0 5 4 4 goes to the radio by its terminal command (`set 0 5 4 4 <id>`), then read back. */
+  function change(id: string, value: string) {
+    if (id === "0 5 4 4") void s.setSatByName(value);
+    else s.change(id, value);
+  }
+
   let autoRead = false;
   $effect(() => {
     if (connected && !s.record && !s.busy && !autoRead) {
@@ -115,7 +121,7 @@
   {#each s.view?.notes ?? [] as n, i (i)}<div class="pg-banner warn">{n}</div>{/each}
 
   {#if s.view}
-    <SettingRows {groups} {dirty} refused={s.refused} {busy} change={(id, v) => s.change(id, v)} />
+    <SettingRows {groups} {dirty} refused={s.refused} {busy} {change} />
     {#if s.view.elsewhere.length}
       <p class="dim foot">In Radio Settings (the settings record): {s.view.elsewhere.join(", ")}.</p>
     {/if}

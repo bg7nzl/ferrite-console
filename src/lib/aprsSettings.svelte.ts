@@ -5,11 +5,28 @@
 // them. As Radio Settings: a fresh read kept in memory as the backup first (LINK-21.2), then the diff (with ferrite's dry run), the
 // write on confirm (the record's session, then the `set` lines), then a read back. Every value, choice and check is
 // the core's (ferrite's own App and link session).
-import { aprsBackup, aprsMerge, aprsPlan, aprsRecordLen, aprsRestore, aprsSet, aprsView, P, type AprsView, type Extras, type Merged } from "./core";
+import {
+  aprsBackup,
+  aprsMerge,
+  aprsPlan,
+  aprsRecordLen,
+  aprsRestore,
+  aprsSatId,
+  aprsSatSetCommand,
+  aprsSet,
+  aprsView,
+  P,
+  type AprsView,
+  type Extras,
+  type Merged,
+  type SatRow,
+  type SettingItem,
+} from "./core";
 import { backupFailed } from "./backupError";
 import { RadioError, WriteError } from "./link";
 import { prewrite, type Kept } from "./prewrite";
 import { partRadio, radio } from "./radio.svelte";
+import { readAprsSatellites } from "./satellites.svelte";
 import { readExtras, reviewStep, same, sendCmds, type SettingsWriteStep } from "./settings.svelte";
 
 class AprsSettings {
@@ -20,6 +37,9 @@ class AprsSettings {
   record = $state.raw<Uint8Array | null>(null);
   extras = $state.raw<Extras>({});
   view = $state.raw<AprsView | null>(null);
+  /** R2: the radio's loaded satellites and those qualified for 0 5 4 4 (2 m simplex APRS). */
+  loadedSats = $state.raw<SatRow[]>([]);
+  qualifiedSats = $state.raw<SatRow[]>([]);
   baseValues = $state.raw<Record<string, string>>({});
   source = $state("");
   busy = $state("");
@@ -43,10 +63,53 @@ class AprsSettings {
     return !this.base || this.base.length === aprsRecordLen();
   }
 
+  /** R2: a satellite's name as 0 5 4 4 shows it: the radio's stored name, else `NORAD id` when not in the radio's
+   * attached list (the device shows Off there; either fallback is consistent, and the record keeps its id). */
+  private satLabel(id: number): string {
+    if (id === 0) return "Off";
+    const s = this.loadedSats.find((x) => x.id === id) ?? this.qualifiedSats.find((x) => x.id === id);
+    return s ? s.short || s.name : `NORAD ${id}`;
+  }
+
+  /** R2: 0 5 4 4 as a dropdown: Off plus the radio's qualified satellites (names shown, mapped to NORAD ids). */
+  private satView(view: AprsView, record: Uint8Array): AprsView {
+    const i = view.items.find((x) => x.id === "0 5 4 4");
+    if (!i) return view;
+    const id = aprsSatId(record);
+    const choices = ["Off", ...this.qualifiedSats.map((s) => this.satLabel(s.id))];
+    return {
+      ...view,
+      items: view.items.map((x): SettingItem =>
+        x.id === "0 5 4 4"
+          ? { ...x, kind: "pick", value: this.satLabel(id), choices, hint: "", note: "" }
+          : x,
+      ),
+    };
+  }
+
   private show(record: Uint8Array, extras: Extras) {
     this.record = record;
     this.extras = extras;
-    this.view = aprsView(this.settingsRec, record, extras);
+    this.view = this.satView(aprsView(this.settingsRec, record, extras), record);
+  }
+
+  /** R2: read the radio's satellites for 0 5 4 4's choices and names; an older radio without them gives none. */
+  private async loadSats() {
+    const link = radio.connectedLink;
+    if (!link) {
+      this.loadedSats = [];
+      this.qualifiedSats = [];
+    } else {
+      try {
+        const { loaded, qualified } = await readAprsSatellites(link);
+        this.loadedSats = loaded;
+        this.qualifiedSats = qualified;
+      } catch {
+        this.loadedSats = [];
+        this.qualifiedSats = [];
+      }
+    }
+    if (this.record) this.view = this.satView(aprsView(this.settingsRec, this.record, this.extras), this.record);
   }
 
   /** The APRS record (READ what 5) and the terminal-backed values (the dump), and the settings record once a
@@ -86,13 +149,75 @@ class AprsSettings {
     this.error = "";
     try {
       const { record, extras } = await this.readRadio();
+      await this.loadSats();
       this.took(record, extras, `Read from ${radio.label} at ${new Date().toLocaleTimeString()}`);
     } catch (e) {
       this.error = (e as Error).message;
     }
   }
 
+  /** R2: the dropdown's label back to its NORAD id (Off is 0); null when it names no satellite we know. */
+  satIdOf(label: string): number | null {
+    if (label === "Off") return 0;
+    const s =
+      this.qualifiedSats.find((x) => this.satLabel(x.id) === label) ??
+      this.loadedSats.find((x) => this.satLabel(x.id) === label);
+    if (s) return s.id;
+    const m = /^NORAD (\d+)$/.exec(label);
+    return m ? Number(m[1]) : null;
+  }
+
+  /** R2, 0 5 4 4: bind a satellite (0 = Off) by the terminal command `set 0 5 4 4 <id>`, then read the APRS record
+   * back as the radio wrote it; the radio itself fills the nominal frequency snapshot from its satellite table. */
+  async setSat(id: number) {
+    const link = radio.connectedLink;
+    if (!link) {
+      this.refused = { ...this.refused, "0 5 4 4": "Connect to a radio first." };
+      return;
+    }
+    this.error = "";
+    const refused = { ...this.refused };
+    delete refused["0 5 4 4"];
+    this.refused = refused;
+    radio.busy = this.busy = "Setting APRS satellite";
+    let err = "";
+    try {
+      err = await sendCmds(link, [aprsSatSetCommand(id)]);
+    } finally {
+      radio.busy = this.busy = "";
+    }
+    if (err) {
+      this.refused = { ...this.refused, "0 5 4 4": err };
+      return;
+    }
+    try {
+      const { record, extras } = await this.readRadio();
+      this.took(record, extras, `Satellite set on ${radio.label} at ${new Date().toLocaleTimeString()}`);
+    } catch (e) {
+      this.error = (e as Error).message;
+    }
+  }
+
+  /** R2, 0 5 4 4: the page's dropdown choice written and read back. */
+  async setSatByName(label: string) {
+    if (this.dirty.size) {
+      this.refused = { ...this.refused, "0 5 4 4": "Write or undo the other changes first." };
+      return;
+    }
+    const id = this.satIdOf(label);
+    if (id === null) {
+      this.refused = { ...this.refused, "0 5 4 4": `Sat name: ${label} isn't a qualified satellite` };
+      return;
+    }
+    await this.setSat(id);
+  }
+
   change(id: string, value: string) {
+    if (id === "0 5 4 4") {
+      // sent by the radio's own `set` (setSatByName), never patched into the record
+      void this.setSatByName(value);
+      return;
+    }
     if (!this.record) return;
     const refused = { ...this.refused };
     delete refused[id];
@@ -101,7 +226,7 @@ class AprsSettings {
       this.show(e.record, e.extras);
     } catch (e) {
       refused[id] = (e as Error).message;
-      this.view = aprsView(this.settingsRec, this.record, this.extras);
+      this.view = this.satView(aprsView(this.settingsRec, this.record, this.extras), this.record);
     }
     this.refused = refused;
   }
@@ -197,6 +322,8 @@ class AprsSettings {
   /** A new connection: the settings record is read again with the next read. */
   forget() {
     this.settingsRec = new Uint8Array();
+    this.loadedSats = [];
+    this.qualifiedSats = [];
   }
 }
 

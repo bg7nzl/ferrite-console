@@ -1628,6 +1628,18 @@ pub fn aprs_restore(text: &str) -> Result<String, JsError> {
     Ok(serde_json::json!({ "record": rec, "extras": b.extras, "saved": b.saved, "radio": b.radio }).to_string())
 }
 
+/// R2, LINK-43: the satellite binding's NORAD id in an APRS record (0 = Off).
+#[wasm_bindgen]
+pub fn aprs_sat_id(record: &[u8]) -> u32 {
+    aprs_settings::sat_id(record)
+}
+
+/// R2: the terminal command that binds satellite `id` (0 = Off) on the radio.
+#[wasm_bindgen]
+pub fn aprs_sat_set_command(id: u32) -> String {
+    aprs_settings::sat_set_command(id)
+}
+
 // Range presets (MENU 0 1 4, LINK-21's what 4): ferrite_console_core::presets.
 
 /// The presets editor's lists (steps, modes, resumes, the most presets, the longest name), as JSON.
@@ -1725,6 +1737,12 @@ pub fn sats_parse(json: &str) -> Result<String, JsError> {
 #[wasm_bindgen]
 pub fn sat_held(rec: &[u8]) -> Option<String> {
     sats::held(rec).map(|r| json(&r))
+}
+
+/// R2: whether a satellite record the radio gave back has a 2 m simplex APRS transponder.
+#[wasm_bindgen]
+pub fn sat_aprs_ok(rec: &[u8]) -> bool {
+    sats::held(rec).is_some_and(|r| sats::aprs_ok(&r))
 }
 
 /// SAT-21's rewrite: the radio's records (152 bytes each, back to back) again from the file; the same layout back.

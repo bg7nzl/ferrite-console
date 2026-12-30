@@ -10,7 +10,7 @@ test.describe.configure({ mode: "serial" });
 
 const long = () => (onRadio() ? 120_000 : 30_000);
 const POWER = "0 5 6 3 Power";
-const FREQ = "0 5 4 Frequency";
+const FREQ = "0 5 4 1 Frequency";
 
 let page: Page;
 let backup: string | null = null;
@@ -67,13 +67,13 @@ test("read: the APRS record as MENU 0 5 shows it", async ({}, info) => {
   await expect(page.getByLabel("0 5 3 APRS mode", { exact: true })).toHaveCount(0);
   // MENU 0 5's settings no record carries, read with the radio's dump: here, in menu order.
   for (const id of ["0 5 5 2 Symbol", "0 5 5 3 Comment", "0 5 6 4 Telemetry"]) await expect(page.getByLabel(id, { exact: true })).toBeEnabled();
-  for (const id of ["0 5 5 6 Ambiguity", "0 5 5 7 Mic-E", "0 5 9 3 TX delay", "0 5 9 4 TX level"])
+  for (const id of ["0 5 5 6 Ambiguity", "0 5 5 7 Mic-E", "0 5 9 1 TX delay", "0 5 9 2 TX level"])
     await expect(page.getByRole("group", { name: id, exact: true })).toBeVisible();
   await expect(page.getByLabel("0 5 6 4 Telemetry", { exact: true }).locator("option")).toHaveText(["Off", "On"]);
   // APRS-50.1 (0.8.5): the beacon text rate, from the record's last byte
   await expect(page.getByLabel("0 5 6 5 Text rate", { exact: true }).locator("option")).toHaveText(["All", "1/2", "1/4", "1/8"]);
   // the settings record's MENU 0 5 settings, named from the core
-  await expect(page.getByText(/^In Radio Settings \(the settings record\): 0 5 3 APRS mode, .*0 5 9 7 Shared VHF, 0 5 9 8 Decode log\.$/)).toBeVisible();
+  await expect(page.getByText(/^In Radio Settings \(the settings record\): 0 5 3 APRS mode, .*0 5 9 5 Shared VHF, 0 5 9 6 Decode log\.$/)).toBeVisible();
   await shot(page, info, "aprs-settings-01-read");
 });
 
@@ -86,7 +86,7 @@ test("change: a choice is the menu's, a refused value the radio's reason", async
   await page.getByLabel(FREQ, { exact: true }).fill("500");
   await page.getByLabel(FREQ, { exact: true }).press("Enter");
   await page.getByLabel(FREQ, { exact: true }).blur();
-  await expect(page.locator('[data-id="0 5 4"] .err')).toBeVisible();
+  await expect(page.locator('[data-id="0 5 4 1"] .err')).toBeVisible();
   await shot(page, info, "aprs-settings-02-changed");
 });
 
