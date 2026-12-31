@@ -12,6 +12,8 @@ import { readZip } from "./zip.ts";
 
 /** The data's base URL: VITE_DATA_URL (a local server of data/out for development), else the published site. */
 export const DATA_URL: string = ((import.meta as any).env?.VITE_DATA_URL as string | undefined)?.replace(/\/$/, "") || "https://data.ferritefw.dev";
+/** Satellite mode's file: our generated `satellites-1` list on bg7nzl.cn (console/tools/mksats.py, refreshed every 6 hours). */
+export const SATS_URL: string = ((import.meta as any).env?.VITE_SATS_URL as string | undefined) || "https://bg7nzl.cn/files/bt9000/latest/sats.json";
 
 /** A source as the top-level index.json lists it. */
 export type TopSource = {
@@ -291,6 +293,7 @@ export type NearResult = { sites: Site[]; sources: string[]; failed: { src: stri
  */
 export class SiteData {
   readonly base: string;
+  readonly satsUrl: string;
   private fetch: typeof fetch;
   private store: Promise<Store | null>;
   private tiles = new Map<string, Promise<Tile>>();
@@ -298,8 +301,9 @@ export class SiteData {
   /** Newer build dates seen on the server, per source (the update the UI offers). */
   readonly newer = new Map<string, string>();
 
-  constructor(opts: { base?: string; fetch?: typeof fetch; store?: Store | null } = {}) {
+  constructor(opts: { base?: string; satsUrl?: string; fetch?: typeof fetch; store?: Store | null } = {}) {
     this.base = (opts.base ?? DATA_URL).replace(/\/$/, "");
+    this.satsUrl = opts.satsUrl ?? SATS_URL;
     this.fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
     this.store = opts.store !== undefined ? Promise.resolve(opts.store) : openStore();
   }
@@ -317,15 +321,19 @@ export class SiteData {
     return this.url(`${src}.zip`);
   }
 
-  private async get(path: string): Promise<Response> {
+  private async getUrl(url: string, reach = url): Promise<Response> {
     let r: Response;
     try {
-      r = await this.fetch(this.url(path), { cache: "no-cache" });
+      r = await this.fetch(url, { cache: "no-cache" });
     } catch {
-      throw new Error(`Can't reach ${this.base} (offline, or not published yet)`);
+      throw new Error(`Can't reach ${reach} (offline, or not published yet)`);
     }
-    if (!r.ok) throw new Error(`${this.url(path)}: ${r.status} ${r.statusText}`.trim());
+    if (!r.ok) throw new Error(`${url}: ${r.status} ${r.statusText}`.trim());
     return r;
+  }
+
+  private get(path: string): Promise<Response> {
+    return this.getUrl(this.url(path), this.base);
   }
 
   /** The top-level index (sizes and checksums of the zips): the server's, else the last one seen. */
@@ -345,12 +353,12 @@ export class SiteData {
   }
 
   /**
-   * Satellite mode's file (`satellites/sats.json`, format `satellites-1`, SAT-15): the server's, kept in the cache
+   * Satellite mode's file (SATS_URL, format `satellites-1`, SAT-15): the server's, kept in the cache
    * each time (the offline copy: the desktop app and a browser without the network use it), else the last one kept.
    * `kept`: it came from the cache.
    */
   sats(): Promise<{ text: string; kept: boolean }> {
-    return this.file("satellites/sats.json");
+    return this.fileAt(this.satsUrl);
   }
 
   /** A region's fixed sets (`fixed/<REGION>.json`, format `fixed-1`), kept for offline use as `sats` is. */
@@ -359,15 +367,19 @@ export class SiteData {
   }
 
   /** A one-file source's file: the server's, kept in the cache each time, else the last one kept. */
-  private async file(path: string): Promise<{ text: string; kept: boolean }> {
+  private file(path: string): Promise<{ text: string; kept: boolean }> {
+    return this.fileAt(this.url(path));
+  }
+
+  /** A file at a full URL (e.g. SATS_URL): fetched, kept in the cache under its URL, else the last one kept. */
+  private async fileAt(url: string): Promise<{ text: string; kept: boolean }> {
     const store = await this.store;
-    const key = this.url(path);
     try {
-      const text = await (await this.get(path)).text();
-      await store?.put(key, new Response(text)).catch(() => {});
+      const text = await (await this.getUrl(url)).text();
+      await store?.put(url, new Response(text)).catch(() => {});
       return { text, kept: false };
     } catch (e) {
-      const hit = await store?.match(key);
+      const hit = await store?.match(url);
       if (hit) return { text: await hit.text(), kept: true };
       throw e;
     }

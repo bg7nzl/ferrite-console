@@ -7,17 +7,18 @@ import { startBridge, type Bridges } from "./procs";
 
 export { expect };
 
-// SAT-21 asks data.ferritefw.dev for the satellite list when connecting. Give the shared page fixture the
+// SAT-21 asks bg7nzl.cn for the satellite list when connecting. Give the shared page fixture the
 // satellites fixture so another spec's default page cannot write a live list into the worker's simulator. A
 // spec's own later page.route (satellites.spec's serveSats) takes precedence. Specs creating pages directly
 // with browser.newPage/newContext must install their own route before connecting; that coverage is not global.
 const SATS = readFileSync(new URL("./fixtures/satellites/sats.json", import.meta.url), "utf8");
+const SATS_URL = "https://bg7nzl.cn/files/bt9000/latest/sats.json";
 
 /** The worker's bridge: the run's (the radio's, or FERRITE_E2E_BRIDGE), else its own simulator's. */
 let workerBridges: Bridges | null = null;
 export const test = base.extend<{ page: Page }, { bridge: string }>({
   page: async ({ page }, use) => {
-    await page.route("https://data.ferritefw.dev/satellites/sats.json", (route) =>
+    await page.route(SATS_URL, (route) =>
       route.fulfill({ body: SATS, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" } }),
     );
     await use(page);

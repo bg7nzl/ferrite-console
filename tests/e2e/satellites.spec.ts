@@ -1,5 +1,5 @@
 // Satellites (SAT-2, SAT-3, SAT-13, SAT-15, SAT-18, SAT-21, SAT-26, SAT-27; LINK-63 – LINK-65) through the bridge: the
-// list from data.ferritefw.dev (tests/e2e/fixtures/satellites/sats.json: six satellites, one with only a 10 m
+// list from bg7nzl.cn (tests/e2e/fixtures/satellites/sats.json: six satellites, one with only a 10 m
 // transmitter the radio can't use), picks, your own satellite from a pasted TLE, a write (picks, info with the
 // declination, no clock) read back from the radio, and the refresh on connect when the picks or the list changed, at
 // most once a day. Simulator only: a
@@ -25,15 +25,17 @@ function file(built: string, shift = 0): string {
   return JSON.stringify(f);
 }
 
-/** data.ferritefw.dev's satellites/sats.json from `body()` (asked again on every fetch); anything else 404. */
+/** bg7nzl.cn's latest/sats.json from `body()` (asked again on every fetch); other data requests 404. */
 async function serveSats(page: Page, body: () => string): Promise<string[]> {
   const asked: string[] = [];
   await blockTiles(page);
-  await page.route(`${DATA}/**`, async (route: Route) => {
-    const path = new URL(route.request().url()).pathname.slice(1);
-    asked.push(path);
-    const headers = { "Access-Control-Allow-Origin": "*" };
-    if (path === "satellites/sats.json") return route.fulfill({ body: body(), contentType: "application/json", headers });
+  const headers = { "Access-Control-Allow-Origin": "*" };
+  await page.route("https://bg7nzl.cn/files/bt9000/latest/sats.json", async (route: Route) => {
+    asked.push(new URL(route.request().url()).pathname.slice(1));
+    return route.fulfill({ body: body(), contentType: "application/json", headers });
+  });
+  await page.route(`${DATA}/**`, (route: Route) => {
+    asked.push(new URL(route.request().url()).pathname.slice(1));
     return route.fulfill({ status: 404, body: "Not Found", headers });
   });
   return asked;

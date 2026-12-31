@@ -7,6 +7,7 @@ import { SiteData, type Store } from "../../src/lib/sitedata.ts";
 import { ageDays, ageLevel, declText } from "../../src/lib/satage.ts";
 
 const BASE = "https://data.test";
+const SATS = `${BASE}/sats.json`;
 const FILE = readFileSync(new URL("../e2e/fixtures/satellites/sats.json", import.meta.url), "utf8");
 
 function memStore(): Store & { map: Map<string, string> } {
@@ -27,20 +28,20 @@ test("SAT-15: sats.json from the server, kept for offline use; the kept copy whe
   const fetchFn = (async (u: string) => {
     asked.push(u);
     if (down) throw new TypeError("Failed to fetch");
-    return u === `${BASE}/satellites/sats.json` ? new Response(FILE) : new Response("", { status: 404 });
+    return u === SATS ? new Response(FILE) : new Response("", { status: 404 });
   }) as unknown as typeof fetch;
-  const d = new SiteData({ base: BASE, fetch: fetchFn, store });
+  const d = new SiteData({ base: BASE, satsUrl: SATS, fetch: fetchFn, store });
   const a = await d.sats();
   assert.equal(a.kept, false);
   assert.equal(JSON.parse(a.text).format, "satellites-1");
-  assert.deepEqual(asked, [`${BASE}/satellites/sats.json`]);
-  assert.ok(store.map.has(`${BASE}/satellites/sats.json`));
+  assert.deepEqual(asked, [SATS]);
+  assert.ok(store.map.has(SATS));
   down = true;
   const b = await d.sats();
   assert.equal(b.kept, true);
   assert.equal(b.text, a.text);
   // Nothing kept and no server: the error says so.
-  await assert.rejects(new SiteData({ base: BASE, fetch: fetchFn, store: memStore() }).sats(), /Can't reach/);
+  await assert.rejects(new SiteData({ base: BASE, satsUrl: SATS, fetch: fetchFn, store: memStore() }).sats(), /Can't reach/);
 });
 
 test("SAT-9: the elements' age: amber past 7 days (3 for the ISS), red past 30", () => {
