@@ -3,6 +3,8 @@
 //! The byte format and every algorithmic choice follow `build_tile_final.py`, `build_roads_final.py` and
 //! `build_water_res.py`. The code is sans-I/O: the zip arrives as bytes and the layer streams go out as bytes.
 
+use std::ops::Range;
+
 pub mod bounds;
 pub mod poi;
 pub mod rail;
@@ -94,6 +96,26 @@ pub fn convert(zip_bytes: &[u8]) -> Result<Converted, String> {
             poi_points,
         },
     })
+}
+
+/// `split_chain` (`build_water_res.py`) and `split_road_chain` (`build_roads_final.py`): the index
+/// windows a merged chain is cut into so every piece has at most `MAX_CHAIN` (the radio's) points.
+/// Window starts run `0, MAX_CHAIN-1, 2(MAX_CHAIN-1), …` while `a < n - 1`; each window is the closed
+/// range `[a, min(a + MAX_CHAIN - 1, n-1)]`, written here as the half-open `a..min(a + MAX_CHAIN, n)`,
+/// so neighbouring pieces share their split point and every piece has `2..=MAX_CHAIN` points. A chain
+/// of at most `MAX_CHAIN` points is one window over the whole chain.
+pub(crate) fn split_windows(n: usize) -> Vec<Range<usize>> {
+    let limit = crate::tmap::layers::MAX_CHAIN;
+    if n <= limit {
+        return vec![0..n];
+    }
+    let mut windows = Vec::new();
+    let mut a = 0usize;
+    while a < n - 1 {
+        windows.push(a..(a + limit).min(n));
+        a += limit - 1;
+    }
+    windows
 }
 
 /// `write_varint` in all three Python scripts: zigzag to 64 bits, then unsigned LEB128.
@@ -317,5 +339,108 @@ mod tests {
         let flat = [[0.0, 0.0], [1.0, 0.25], [2.0, 0.0]];
         assert_eq!(dp_indices(&flat, 0.25, None), vec![0, 2]);
         assert_eq!(dp_indices(&flat, 0.249999999, None), vec![0, 1, 2]);
+    }
+
+    /// A polyline shapefile with one record holding `pts` as a single part.
+    fn shp_with_polyline(pts: &[DegPoint]) -> Vec<u8> {
+        let content_len = 4 + 32 + 4 + 4 + 4 + 16 * pts.len();
+        let mut out = vec![0u8; 100];
+        out[28..32].copy_from_slice(&1000i32.to_le_bytes());
+        out[32..36].copy_from_slice(&3i32.to_le_bytes());
+        out.extend_from_slice(&1i32.to_be_bytes());
+        out.extend_from_slice(&((content_len / 2) as i32).to_be_bytes());
+        out.extend_from_slice(&3i32.to_le_bytes());
+        out.extend_from_slice(&[0u8; 32]);
+        out.extend_from_slice(&1i32.to_le_bytes());
+        out.extend_from_slice(&(pts.len() as i32).to_le_bytes());
+        out.extend_from_slice(&0i32.to_le_bytes());
+        for p in pts {
+            out.extend_from_slice(&p[0].to_le_bytes());
+            out.extend_from_slice(&p[1].to_le_bytes());
+        }
+        out
+    }
+
+    /// A one-record DBF with fixed-width text fields.
+    fn dbf_with_record(fields: &[(&str, u8)], record: &[u8]) -> Vec<u8> {
+        let mut d = vec![0u8; 32];
+        let hlen = 32 + fields.len() * 32 + 1;
+        let rlen: usize = 1 + fields.iter().map(|(_, l)| *l as usize).sum::<usize>();
+        d[0] = 0x03;
+        d[4..8].copy_from_slice(&1u32.to_le_bytes());
+        d[8..10].copy_from_slice(&(hlen as u16).to_le_bytes());
+        d[10..12].copy_from_slice(&(rlen as u16).to_le_bytes());
+        for (name, len) in fields {
+            let mut desc = [0u8; 32];
+            desc[..name.len()].copy_from_slice(name.as_bytes());
+            desc[11] = b'C';
+            desc[16] = *len;
+            d.extend_from_slice(&desc);
+        }
+        d.push(0x0D);
+        d.push(b' ');
+        d.extend_from_slice(record);
+        d
+    }
+
+    /// A stored-entry zip with a tile's top folder, as `TileZip` expects.
+    fn tile_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zw = ::zip::ZipWriter::new(&mut cursor);
+            let opts = ::zip::write::SimpleFileOptions::default().compression_method(::zip::CompressionMethod::Stored);
+            for (name, data) in entries {
+                zw.start_file(*name, opts).unwrap();
+                zw.write_all(data).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn long_lines_keep_every_chain_under_max_chain_through_build() {
+        let bounds: Bounds = (110.0, 20.0, 112.0, 22.0);
+        // A 300-point zigzag: the interior points sit far off the chord, so Douglas-Peucker keeps
+        // nearly all of them and the merge stage produces one chain well over MAX_CHAIN.
+        let pts: Vec<DegPoint> = (0..300)
+            .map(|i| {
+                let x = 111.0 + f64::from(i) / 3000.0;
+                let y = 21.0 + if i % 2 == 0 { 0.0 } else { 0.02 };
+                [x, y]
+            })
+            .collect();
+        let shp = shp_with_polyline(&pts);
+        // RTEG blank (class 2), RN "G105"; 4 + 8 bytes of field text.
+        let dbf = dbf_with_record(&[("RTEG", 4), ("RN", 8)], b"    G105    ");
+        let bytes = tile_zip(&[("tile/lrrl.shp", &shp), ("tile/lrdl.shp", &shp), ("tile/lrdl.dbf", &dbf)]);
+        let mut z = zip::TileZip::new(&bytes).unwrap();
+
+        let limit = crate::tmap::layers::MAX_CHAIN;
+        let (rail_bin, npre, nchains, npts, _branches) =
+            water::build_lines(&mut z, "lrrl", rail::RAIL_TOL, rail::RAIL_MIN_LEN, bounds).unwrap();
+        assert_eq!(npre, 1);
+        // Splitting adds one shared point per extra piece, so this is the merged chain's length.
+        let merged = npts - (nchains - 1);
+        assert!(merged > limit, "merged rail chain has {merged} points");
+        assert_eq!(nchains, split_windows(merged).len(), "rail chain is split into its windows");
+        let rail_dec = crate::tmap::layers::decode_rail(&rail_bin).expect("split rail chains are valid source");
+        assert_eq!(rail_dec.chains.len(), nchains);
+        assert_eq!(rail_dec.chains.iter().map(|c| c.len()).sum::<usize>(), npts);
+        for (i, c) in rail_dec.chains.iter().enumerate() {
+            assert!((2..=limit).contains(&c.len()), "rail chain {i} has {} points", c.len());
+        }
+
+        let (roads_bin, rchains, rpts) = roads::build(&mut z, bounds).unwrap();
+        let rmerged = rpts - (rchains - 1);
+        assert!(rmerged > limit, "merged road chain has {rmerged} points");
+        assert_eq!(rchains, split_windows(rmerged).len(), "road chain is split into its windows");
+        let roads_dec = crate::tmap::layers::decode_roads(&roads_bin).expect("split road chains are valid source");
+        assert_eq!(roads_dec.chains.len(), rchains);
+        assert_eq!(roads_dec.chains.iter().map(|c| c.points.len()).sum::<usize>(), rpts);
+        for (i, c) in roads_dec.chains.iter().enumerate() {
+            assert!((2..=limit).contains(&c.points.len()), "road chain {i} has {} points", c.points.len());
+        }
     }
 }

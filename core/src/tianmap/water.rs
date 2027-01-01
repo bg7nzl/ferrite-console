@@ -5,7 +5,10 @@ use std::collections::HashMap;
 
 use super::shapefile;
 use super::zip::TileZip;
-use super::{border_mask, dp_indices, pairwise_sum, write_varint, Bounds, DegPoint, GridPoint, BORDER_EPS, SCALE};
+use super::{
+    border_mask, dp_indices, pairwise_sum, split_windows, write_varint, Bounds, DegPoint, GridPoint, BORDER_EPS, SCALE,
+};
+use crate::tmap::layers::MAX_CHAIN;
 
 pub const TOL_HYDA: f64 = 0.0015;
 pub const MIN_AREA_HYDA: f64 = 2e-5;
@@ -189,37 +192,20 @@ fn polyline_length(pts: &[DegPoint]) -> f64 {
     pairwise_sum(&lens)
 }
 
-/// `build_lines(zip, layer, tol, min_len, bounds)`: returns `(bytes, pre_lines, chains, points, branches)`.
-pub fn build_lines(
-    z: &mut TileZip,
-    layer: &str,
-    tol: f64,
-    min_len: f64,
-    bounds: Bounds,
-) -> Result<(Vec<u8>, usize, usize, usize, usize), String> {
-    let shp = z.read_layer(layer, "shp")?;
-    let shapes = shapefile::read_shp_water(&shp)?;
-    let mut pre: Vec<Vec<GridPoint>> = Vec::new();
-    for parts in &shapes {
-        for p in parts {
-            let bm = border_mask(p, bounds);
-            let has_border = bm.iter().any(|&b| b);
-            if !has_border {
-                let length = polyline_length(p);
-                if length < min_len {
-                    continue;
-                }
-            }
-            let idx = dp_indices(p, tol, if has_border { Some(&bm) } else { None });
-            let s: Vec<DegPoint> = idx.iter().map(|&i| p[i]).collect();
-            let q = quantize(&s, bounds);
-            if q.len() < 2 {
-                continue;
-            }
-            pre.push(q);
-        }
+/// `split_chain` in `build_water_res.py`: a line chain of more than `MAX_CHAIN` points is cut into
+/// pieces of `2..=MAX_CHAIN` points that share their split points. A chain of at most `MAX_CHAIN`
+/// points is returned unchanged, without copying.
+fn split_chain(chain: Vec<GridPoint>) -> Vec<Vec<GridPoint>> {
+    if chain.len() <= MAX_CHAIN {
+        return vec![chain];
     }
+    split_windows(chain.len()).into_iter().map(|w| chain[w].to_vec()).collect()
+}
 
+/// `build_lines`' merge → split stage: merges the pre lines at degree-2 endpoints (branch nodes
+/// kept), then splits every chain into pieces of `2..=MAX_CHAIN` points with `split_chain`, as
+/// `build_water_res.py` does. Returns `(chains, branch nodes)`.
+pub(crate) fn chains_from_pre(pre: Vec<Vec<GridPoint>>) -> (Vec<Vec<GridPoint>>, usize) {
     let mut deg: HashMap<GridPoint, usize> = HashMap::new();
     for pts in &pre {
         *deg.entry(pts[0]).or_insert(0) += 1;
@@ -276,6 +262,45 @@ pub fn build_lines(
         chains.push(chain);
     }
 
+    let nbranch = deg.values().filter(|&&d| d >= 3).count();
+    let chains: Vec<Vec<GridPoint>> = chains.into_iter().flat_map(split_chain).collect();
+    (chains, nbranch)
+}
+
+/// `build_lines(zip, layer, tol, min_len, bounds)`: returns `(bytes, pre_lines, chains, points, branches)`.
+pub fn build_lines(
+    z: &mut TileZip,
+    layer: &str,
+    tol: f64,
+    min_len: f64,
+    bounds: Bounds,
+) -> Result<(Vec<u8>, usize, usize, usize, usize), String> {
+    let shp = z.read_layer(layer, "shp")?;
+    let shapes = shapefile::read_shp_water(&shp)?;
+    let mut pre: Vec<Vec<GridPoint>> = Vec::new();
+    for parts in &shapes {
+        for p in parts {
+            let bm = border_mask(p, bounds);
+            let has_border = bm.iter().any(|&b| b);
+            if !has_border {
+                let length = polyline_length(p);
+                if length < min_len {
+                    continue;
+                }
+            }
+            let idx = dp_indices(p, tol, if has_border { Some(&bm) } else { None });
+            let s: Vec<DegPoint> = idx.iter().map(|&i| p[i]).collect();
+            let q = quantize(&s, bounds);
+            if q.len() < 2 {
+                continue;
+            }
+            pre.push(q);
+        }
+    }
+
+    let npre = pre.len();
+    let (chains, nbranch) = chains_from_pre(pre);
+
     let mut out: Vec<u8> = Vec::new();
     let mut npts = 0usize;
     for pts in &chains {
@@ -283,6 +308,157 @@ pub fn build_lines(
         encode_points(&mut out, pts);
         npts += pts.len();
     }
-    let nbranch = deg.values().filter(|&&d| d >= 3).count();
-    Ok((out, pre.len(), chains.len(), npts, nbranch))
+    Ok((out, npre, chains.len(), npts, nbranch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZES: [usize; 10] = [2, 127, 128, 129, 130, 254, 255, 256, 300, 1000];
+
+    fn line_of(n: usize) -> Vec<GridPoint> {
+        (0..n as i64).map(|i| (i * 3, i * 2)).collect()
+    }
+
+    fn point_indices(piece: &[GridPoint]) -> (usize, usize) {
+        (piece[0].0 as usize / 3, piece[piece.len() - 1].0 as usize / 3)
+    }
+
+    #[test]
+    fn line_chain_split_is_lossless_and_shares_split_points() {
+        for n in SIZES {
+            let orig = line_of(n);
+            let pieces = split_chain(line_of(n));
+            for p in &pieces {
+                assert!((2..=MAX_CHAIN).contains(&p.len()), "n={n}: piece has {} points", p.len());
+            }
+            for pair in pieces.windows(2) {
+                assert_eq!(pair[0].last(), pair[1].first(), "n={n}: split point");
+            }
+            let mut a = 0usize;
+            for p in &pieces {
+                let b = a + p.len();
+                assert_eq!(*p, orig[a..b], "n={n} window {a}..{b}");
+                a = b - 1;
+            }
+            assert_eq!(a, n - 1, "n={n}: last piece ends at the last point");
+            let mut pts: Vec<GridPoint> = pieces[0].clone();
+            for p in &pieces[1..] {
+                pts.extend_from_slice(&p[1..]);
+            }
+            assert_eq!(pts, orig, "n={n}: points");
+        }
+    }
+
+    #[test]
+    fn line_chain_split_points_are_fixed() {
+        let p = split_chain(line_of(300));
+        assert_eq!(p.iter().map(|c| point_indices(c)).collect::<Vec<_>>(), vec![(0, 127), (127, 254), (254, 299)]);
+        assert_eq!(p.iter().map(|c| c.len()).collect::<Vec<_>>(), vec![128, 128, 46]);
+        let p = split_chain(line_of(129));
+        assert_eq!(p.iter().map(|c| point_indices(c)).collect::<Vec<_>>(), vec![(0, 127), (127, 128)]);
+        assert_eq!(p.iter().map(|c| c.len()).collect::<Vec<_>>(), vec![128, 2]);
+    }
+
+    #[test]
+    fn line_chains_at_most_max_chain_are_returned_unchanged() {
+        for n in [2usize, 127, 128] {
+            let ch = line_of(n);
+            let ptr = ch.as_ptr();
+            let pieces = split_chain(ch);
+            assert_eq!(pieces.len(), 1, "n={n}");
+            assert_eq!(pieces[0], line_of(n), "n={n}");
+            // The same buffer, not a fresh copy.
+            assert_eq!(pieces[0].as_ptr(), ptr, "n={n}: points copied");
+        }
+    }
+
+    #[test]
+    fn split_line_chains_encode_and_decode_as_valid_source() {
+        let pieces = split_chain(line_of(300));
+        assert_eq!(pieces.len(), 3);
+        let mut out: Vec<u8> = Vec::new();
+        for pts in &pieces {
+            write_varint(&mut out, pts.len() as i64);
+            encode_points(&mut out, pts);
+        }
+        let rail = crate::tmap::layers::decode_rail(&out).expect("split chains are a valid rail source");
+        assert_eq!(rail.chains.len(), 3);
+        for (i, ch) in rail.chains.iter().enumerate() {
+            assert!((2..=MAX_CHAIN).contains(&ch.len()), "chain {i} has {} points", ch.len());
+            let want: Vec<(i32, i32)> = pieces[i].iter().map(|&(x, y)| (x as i32, y as i32)).collect();
+            assert_eq!(*ch, want, "chain {i}");
+        }
+    }
+
+    fn concat_dropping_first(chains: &[Vec<GridPoint>]) -> Vec<GridPoint> {
+        let mut out = chains[0].clone();
+        for c in &chains[1..] {
+            out.extend_from_slice(&c[1..]);
+        }
+        out
+    }
+
+    #[test]
+    fn chains_from_pre_splits_a_long_pre_line() {
+        let orig = line_of(300);
+        let (chains, nbranch) = chains_from_pre(vec![orig.clone()]);
+        assert_eq!(nbranch, 0);
+        assert_eq!(chains.len(), 3);
+        assert_eq!(chains.iter().map(|c| point_indices(c)).collect::<Vec<_>>(), vec![(0, 127), (127, 254), (254, 299)]);
+        for c in &chains {
+            assert!((2..=MAX_CHAIN).contains(&c.len()), "piece has {} points", c.len());
+        }
+        for pair in chains.windows(2) {
+            assert_eq!(pair[0].last(), pair[1].first());
+        }
+        assert_eq!(concat_dropping_first(&chains), orig);
+    }
+
+    #[test]
+    fn chains_from_pre_splits_a_chain_merged_from_two_pre_lines() {
+        // Two 200- and 100-point pre lines meeting at a degree-2 endpoint merge into 299 points.
+        let a = line_of(200);
+        let b: Vec<GridPoint> = (199..299).map(|i| (i * 3, i * 2)).collect();
+        assert_eq!(a.last(), b.first());
+        let merged = line_of(299);
+        let (chains, nbranch) = chains_from_pre(vec![a, b]);
+        assert_eq!(nbranch, 0);
+        assert_eq!(chains.len(), 3);
+        assert_eq!(chains.iter().map(|c| point_indices(c)).collect::<Vec<_>>(), vec![(0, 127), (127, 254), (254, 298)]);
+        for c in &chains {
+            assert!((2..=MAX_CHAIN).contains(&c.len()), "piece has {} points", c.len());
+        }
+        for pair in chains.windows(2) {
+            assert_eq!(pair[0].last(), pair[1].first());
+        }
+        assert_eq!(concat_dropping_first(&chains), merged);
+    }
+
+    #[test]
+    fn chains_from_pre_handles_boundary_lengths() {
+        // 129 splits into 128 + 2; chains of at most 128 points stay one piece.
+        let a = line_of(129);
+        let mut b = line_of(128);
+        for p in &mut b {
+            p.0 += 10_000;
+        }
+        let mut c = line_of(2);
+        for p in &mut c {
+            p.0 += 20_000;
+        }
+        let (chains, nbranch) = chains_from_pre(vec![a.clone(), b.clone(), c.clone()]);
+        assert_eq!(nbranch, 0);
+        assert_eq!(chains.len(), 4);
+        assert_eq!(chains.iter().map(|ch| ch.len()).collect::<Vec<_>>(), vec![128, 2, 128, 2]);
+        assert_eq!(chains[0], a[..128]);
+        assert_eq!(chains[1], a[127..]);
+        assert_eq!(chains[0].last(), chains[1].first());
+        assert_eq!(chains[2], b);
+        assert_eq!(chains[3], c);
+        for c in &chains {
+            assert!((2..=MAX_CHAIN).contains(&c.len()));
+        }
+    }
 }

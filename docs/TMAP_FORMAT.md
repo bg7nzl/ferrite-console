@@ -120,6 +120,15 @@ for every tile and refuses to pack without (§5):
 - rail: chains of at least 2 points;
 - poi: points sorted by `(x, y)`; the name table is what the text table indexes.
 
+**Chain limit.** The generator — Console's own Tianditu tile converter and the `tianmap` reference scripts —
+splits any merged road or rail chain longer than 128 points (the radio's `MAX_CHAIN`) into pieces of 2..=128
+points: window starts run `0, 127, 254, …` (step 127) while `a < N - 1`, each piece covers the closed range
+`[a, min(a + 127, N - 1)]`, so neighbouring pieces share their split point, and a road chain's class and RN
+arrays are cut with the same index window. Splitting happens after merging and before sorting; chains of at
+most 128 points are untouched byte for byte. Splitting a chain can move where an RN anchor sits (an anchor is
+the midpoint of the code's longest continuous same-RN run inside one chain), but the number of anchors is
+unchanged (§3.2).
+
 **Version 2** (what the packer writes). `rail` and `poi` are the source layers byte for byte, and the anchor
 table, the text table and the glyph segment are as §3.2 to §3.4 describe them. `roads`, `hyda` and `resa` are
 stored in **blocks**: the same records, in the same record encoding, grouped by where they are, so that a reader
@@ -297,6 +306,12 @@ The packer takes any set of tile prefixes (adjacent or not, one or many). For ea
 - The bbox extents are at most 65,535 grid units.
 - Budget: header + directory + all segments + alignment ≤ 925,696 bytes.
 - Format version and image size are those the target firmware reads (the writer refuses otherwise).
+
+The 128-point chain limit is met on the generator side: both Console's built-in Tianditu converter and the
+`tianmap` reference scripts split merged road and rail chains of more than 128 points by the window rule in
+§3.1 (step 127, neighbouring pieces share their split point) before sorting. Chains of at most 128 points are
+unchanged byte for byte. Splitting can move an RN anchor within its route, as §3.1 notes; the anchor count is
+unchanged.
 
 ### 5.2 Text modes (class level, all or nothing)
 
